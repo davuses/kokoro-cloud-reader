@@ -8,7 +8,7 @@ const DEFAULT_SKIP_TAGS = new Set([
   "KOKORO-CLOUD-UI", "KOKORO-READER-UI",
 ]);
 
-const STRUCTURAL_TAGS = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "MENU", "DIALOG"]);
+const STRUCTURAL_TAGS = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "MENU", "DIALOG", "FIGCAPTION"]);
 const STRUCTURAL_ROLES = new Set([
   "navigation", "banner", "contentinfo", "complementary", "menu", "menubar", "toolbar", "search", "dialog", "alertdialog", "tablist", "tooltip",
 ]);
@@ -18,10 +18,12 @@ const BLOCK_DISPLAYS = new Set([
 ]);
 
 const HARD_BOILERPLATE_RE =
-  /\b(mw-editsection|mw-jump-link|navbox|reflist|references|infobox|toc|table-of-contents|disqus|comment-list|comments-section|cookie-banner|cookie-consent)\b/i;
+  /\b(mw-editsection|mw-jump-link|navbox|reflist|references|infobox|toc|table-of-contents|disqus|comment-list|comments-section|cookie-banner|cookie-consent|figcaption|photo-credit|image-credit|media-credit|media-caption|image-caption|photo-caption|img-caption|figure-caption|caption-text|share-bar|social-share|eyebrow|kicker)\b/i;
 const SOFT_BOILERPLATE_RE =
-  /\b(comment|comments|related|recommended|read-next|more-stories|newsletter|subscribe|signup|sign-up|share|social|promo|sponsor|advert|ad-slot|cookie|consent|breadcrumb|author-bio|byline|tag-list|tags|pagination|pager|sidebar)\b/i;
+  /\b(comment|comments|related|recommended|read-next|more-stories|newsletter|subscribe|signup|sign-up|share|social|promo|sponsor|advert|ad-slot|cookie|consent|breadcrumb|author-bio|byline|tag-list|tags|pagination|pager|sidebar|caption|credit)\b/i;
 const OK_CONTENT_RE = /\b(article|body|content|entry|main|post|story|prose|markdown|column)\b/i;
+const PHOTO_CREDIT_TEXT_RE =
+  /(?:^|\.\s+)(?:photographer|photo|photograph|image|credit|illustration|source|courtesy|getty\s+images|reuters|associated\s+press|bloomberg\s+photo)\s*:/i;
 const TRAILING_STOP_RE =
   /^(related\s+(articles|posts|stories|reading|content)|recommended(\s+for\s+you)?|read\s+next|more\s+(from\b.*|stories|like\s+this)|comments?(\s*\(\d+\))?|leave\s+a\s+(comment|reply)|subscribe(\s+to\b.*)?|sign\s+up(\s+for\b.*)?|references|external\s+links|see\s+also|further\s+reading)$/i;
 const PROTECTED_TAGS = new Set(["ARTICLE", "MAIN", "P", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
@@ -300,6 +302,11 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
         if (seenTexts.has(b.text)) return;
         seenTexts.add(b.text);
       }
+      if (isSmart) {
+        // Skip photo captions / credits inside <figure> or ending with "Photographer: ..."
+        if (container.closest?.("figure, figcaption") && b.text.length < 260) return;
+        if (b.text.length <= 240 && PHOTO_CREDIT_TEXT_RE.test(b.text)) return;
+      }
       if (isSmart && /^H[1-6]$/.test(container.tagName) && proseBlocks >= 2 && proseChars >= 200) {
         if (TRAILING_STOP_RE.test(b.text.trim())) {
           stoppedTrailing = true;
@@ -349,6 +356,24 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
     }
 
     visit(root, true);
+
+    // Trim tiny pre-H1 eyebrow/section kickers (e.g. "Weekend + Pursuits", "OPINION") in smart mode
+    if (isSmart && blocks.length >= 2) {
+      const h1Idx = blocks.findIndex((b, idx) => idx <= 3 && b.tag === "H1");
+      if (h1Idx > 0) {
+        let trimCount = 0;
+        while (trimCount < h1Idx) {
+          const b = blocks[trimCount];
+          if (b.kind !== "heading" && b.text.length < 75 && !/[.!?]$/.test(b.text.trim())) {
+            trimCount++;
+          } else {
+            break;
+          }
+        }
+        if (trimCount > 0) blocks.splice(0, trimCount);
+      }
+    }
+
     return blocks;
   }
 

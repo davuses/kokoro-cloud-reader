@@ -14,6 +14,7 @@ import {
 } from "./providers/index.js";
 
 const cache = new AudioChunkCache();
+const inFlight = new Map(); // cacheKey -> Promise<providerResult> (single-flight dedup)
 const READER_PREFIX = "kcr_reader_doc_";
 const MAX_READER_DOCS = 8;
 
@@ -70,17 +71,28 @@ async function handleSynthesize(msg) {
       }
     }
 
-    const res = await synthesizeWithProvider(profile, { text, speed, wantTimestamps });
-    if (settings.cacheEnabled && res.audioBytes?.byteLength > 0) {
-      cache.set(key, {
-        audioBytes: res.audioBytes,
-        mimeType: res.mimeType,
-        timestamps: res.timestamps,
-      });
+    let reqPromise = inFlight.get(key);
+    if (!reqPromise) {
+      reqPromise = synthesizeWithProvider(profile, { text, speed, wantTimestamps })
+        .then((res) => {
+          if (settings.cacheEnabled && res.audioBytes?.byteLength > 0) {
+            cache.set(key, {
+              audioBytes: res.audioBytes,
+              mimeType: res.mimeType,
+              timestamps: res.timestamps,
+            });
+          }
+          return res;
+        })
+        .finally(() => {
+          inFlight.delete(key);
+        });
+      inFlight.set(key, reqPromise);
     }
+    const res = await reqPromise;
     return {
       ok: true,
-      audioBytes: res.audioBytes,
+      audioBytes: res.audioBytes.slice(0),
       mimeType: res.mimeType,
       timestamps: res.timestamps,
       fromCache: false,

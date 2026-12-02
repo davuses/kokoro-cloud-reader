@@ -16,11 +16,11 @@ function isAbbreviation(text, endIdx) {
   let i = endIdx - 1;
   while (i >= 0 && /[.!?…"'”’)\]]/.test(text[i])) i--;
   let j = i;
-  while (j >= 0 && /[A-Za-z.]/.test(text[j]) && !/\s/.test(text[j])) j--;
+  while (j >= 0 && /[A-Za-z0-9.]/.test(text[j]) && !/\s/.test(text[j])) j--;
   const word = text.slice(j + 1, i + 1).toLowerCase().replace(/\.$/, "");
   if (!word) return false;
   if (ABBREVIATIONS.has(word)) return true;
-  if (word.length === 1) return true;
+  if (word.length === 1 && /[a-z]/.test(word)) return true;
   return false;
 }
 
@@ -218,6 +218,7 @@ export function buildAdaptiveBatches(
   {
     adaptive = true,
     firstMax = 220,
+    rampMax = 240,
     targetMax = 480,
     hardMax = 580,
     skipCitations = true,
@@ -329,10 +330,14 @@ export function buildAdaptiveBatches(
       flush();
       continue;
     }
+    // Ramp Batch 1 at a medium size (~240 chars) so it finishes synthesizing while short Batch 0 plays,
+    // then ramp Batches 2..N to full ~350-480 char passages for maximum prosody & screen-off continuity.
+    const batchTarget = batches.length === 1 ? Math.min(rampMax, targetMax) : targetMax;
+    const batchHard = batches.length === 1 ? Math.min(rampMax + 80, hardMax) : hardMax;
     const projected = curLen + (curGroup.length ? 1 : 0) + s.text.length;
-    if (curGroup.length > 0 && projected > targetMax) {
-      // Allow slight overflow up to hardMax ONLY if the current batch is still tiny (< 240 chars)
-      if (curLen < 240 && projected <= hardMax) {
+    if (curGroup.length > 0 && projected > batchTarget) {
+      // Allow slight overflow up to batchHard ONLY if the current batch is still small
+      if (curLen < batchTarget * 0.55 && projected <= batchHard) {
         curGroup.push(s);
         curLen = projected;
         flush();
@@ -344,7 +349,7 @@ export function buildAdaptiveBatches(
     } else {
       curGroup.push(s);
       curLen = projected;
-      if (curLen >= targetMax) flush();
+      if (curLen >= batchTarget) flush();
     }
   }
   flush();

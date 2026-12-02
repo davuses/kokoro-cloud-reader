@@ -455,7 +455,7 @@ function main() {
       }
       .progress-wrap {
         width: 100%;
-        padding: 8px 14px 4px;
+        padding: 12px 14px 10px;
         cursor: pointer;
       }
       .progress-track {

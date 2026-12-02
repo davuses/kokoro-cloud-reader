@@ -14,6 +14,7 @@
     "android:run": "web-ext run --target=firefox-android --source-dir dist",
     "desktop:run": "web-ext run --source-dir dist",
     "mock:server": "node test/mock-tts-server.mjs",
+    "kokoro:server": "node scripts/local-kokoro-server.mjs",
     "test:chunker": "node --test test/chunker.test.mjs",
     "test:timestamps": "node --test test/timestamps.test.mjs",
     "test:cache": "node --test test/cache.test.mjs",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
+    "onnxruntime-node": "^1.31.1",
     "web-ext": "^8.3.0"
   }
 }

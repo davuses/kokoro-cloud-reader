@@ -67,6 +67,7 @@ const ARTICLE_HTML = `<!doctype html>
   <div class="layout">
     <aside class="sidebar">SIDEBAR_BOILERPLATE Subscribe to our weekly digest for 50% off!</aside>
     <article>
+      <figure><figcaption>CAPTION_BOILERPLATE Nathan Road in Kowloon, Hong Kong, in 2006. Photographer: Per-Andre Hoffmann/Picture Press/Redux</figcaption></figure>
       <h1>Building Reliable Mobile Cloud TTS on Firefox Android</h1>
       <p>Reading long web essays on a phone works best when neural voices stream smoothly from your own cloud server<sup class="reference"><a href="#fn1">[1]</a></sup> without draining battery.</p>
       <p>Adaptive chunking keeps the opening sentence short for quick startup (https://example.com/specs/adaptive-tts), then groups later prose into balanced passages. Prefetching two chunks ahead lets playback continue cleanly even when the screen locks and Bluetooth controls take over.</p>
@@ -436,6 +437,7 @@ user_pref("extensions.webextensions.restrictedDomains", "");
     assert.ok(!allSpokenInputs.includes("NAV_BOILERPLATE"), "Nav boilerplate leaked!");
     assert.ok(!allSpokenInputs.includes("SIDEBAR_BOILERPLATE"), "Sidebar boilerplate leaked!");
     assert.ok(!allSpokenInputs.includes("RELATED_BOILERPLATE"), "Related Articles boilerplate leaked!");
+    assert.ok(!allSpokenInputs.includes("CAPTION_BOILERPLATE"), "Figure caption / photo credit leaked!");
     assert.ok(!allSpokenInputs.includes("https://example.com"), "Parenthesized URL was not stripped!");
     assert.ok(!allSpokenInputs.includes("[1]"), "Footnote citation [1] was not stripped!");
     console.log("  ✓ Verified 3-stage extractor & citation/URL cleaner excluded all boilerplate");

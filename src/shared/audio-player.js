@@ -288,7 +288,12 @@ export class RemoteAudioPlayer {
   /** Request synthesis for `idx` via background proxy (with IndexedDB cache). */
   _ensurePrefetch(idx, epoch) {
     if (!this.session || idx < 0 || idx >= this.session.batches.length) return null;
-    if (this.prefetch.has(idx)) return this.prefetch.get(idx);
+    const existing = this.prefetch.get(idx);
+    if (existing && !existing.error) return existing;
+    if (existing?.error) {
+      if (existing.blobUrl) URL.revokeObjectURL(existing.blobUrl);
+      this.prefetch.delete(idx);
+    }
 
     const batch = this.session.batches[idx];
     const profile = this.session.profile;
@@ -338,17 +343,29 @@ export class RemoteAudioPlayer {
     return item;
   }
 
-  _scheduleLookahead(fromIdx, epoch) {
+  async _scheduleLookahead(fromIdx, epoch) {
     if (!this.session) return;
-    const lookahead = Math.max(1, Math.min(4, Number(this.session.settings?.lookahead) || 2));
-    for (let i = fromIdx + 1; i <= Math.min(this.session.batches.length - 1, fromIdx + lookahead); i++) {
-      this._ensurePrefetch(i, epoch);
-    }
     // Release blob URLs far behind current index to keep mobile RAM low
     for (const [k, item] of this.prefetch.entries()) {
       if (k < fromIdx - 2) {
         if (item.blobUrl) URL.revokeObjectURL(item.blobUrl);
         this.prefetch.delete(k);
+      }
+    }
+    // Sequential lookahead: finish N+1 before starting N+2 so single-worker / GPU / Cloud Run
+    // concurrency=1 backends never queue N+2 behind N+1 and hit client timeouts.
+    const lookahead = Math.max(1, Math.min(4, Number(this.session.settings?.lookahead) || 2));
+    const maxIdx = Math.min(this.session.batches.length - 1, fromIdx + lookahead);
+    for (let i = fromIdx + 1; i <= maxIdx; i++) {
+      if (epoch !== this.epoch || !this.session) return;
+      const item = this._ensurePrefetch(i, epoch);
+      if (!item) return;
+      if (!item.ready) {
+        try {
+          await item.promise;
+        } catch {
+          return;
+        }
       }
     }
   }

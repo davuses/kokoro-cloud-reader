@@ -15,11 +15,11 @@ import {
   parseConfigJson,
 } from "../src/shared/settings.js";
 
-test("splitSentences respects abbreviations, decimals, and initials", () => {
-  const s = "Dr. J. K. Rowling published 3.14 editions in the U.S. yesterday. It sold out fast!";
+test("splitSentences respects abbreviations, decimals, initials, and splits cleanly after decades like 1980s.", () => {
+  const s = "Dr. J. K. Rowling published 3.14 editions in the U.S. in the 1980s. It sold out fast!";
   const spans = splitSentences(s);
   assert.equal(spans.length, 2);
-  assert.equal(s.slice(spans[0].start, spans[0].end), "Dr. J. K. Rowling published 3.14 editions in the U.S. yesterday.");
+  assert.equal(s.slice(spans[0].start, spans[0].end), "Dr. J. K. Rowling published 3.14 editions in the U.S. in the 1980s.");
   assert.equal(s.slice(spans[1].start, spans[1].end), "It sold out fast!");
 });
 

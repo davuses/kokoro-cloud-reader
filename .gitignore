@@ -1,6 +1,8 @@
 node_modules/
 dist/
 web-ext-artifacts/
+.cache/
+test/screenshots/
 .env
 *.xpi
 *.zip
