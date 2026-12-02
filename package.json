@@ -1,0 +1,29 @@
+{
+  "name": "kokoro-cloud-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Firefox for Android & Desktop MV3 add-on that reads web articles aloud via remote TTS APIs (GCP Kokoro-FastAPI, OpenAI TTS, ElevenLabs) with adaptive chunking, word highlighting, and lock-screen controls.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "icons": "node scripts/make-icons.mjs",
+    "lint:ext": "web-ext lint --source-dir dist",
+    "pack": "web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest",
+    "sign:unlisted": "web-ext sign --channel=unlisted --source-dir dist --artifacts-dir web-ext-artifacts",
+    "android:run": "web-ext run --target=firefox-android --source-dir dist",
+    "desktop:run": "web-ext run --source-dir dist",
+    "mock:server": "node test/mock-tts-server.mjs",
+    "test:chunker": "node --test test/chunker.test.mjs",
+    "test:timestamps": "node --test test/timestamps.test.mjs",
+    "test:cache": "node --test test/cache.test.mjs",
+    "test:providers": "node --test test/providers.test.mjs",
+    "test:unit": "node --test test/chunker.test.mjs test/timestamps.test.mjs test/cache.test.mjs test/providers.test.mjs",
+    "test:e2e": "node test/e2e-firefox.mjs",
+    "test": "npm run test:unit && npm run build && npm run lint:ext"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "web-ext": "^8.3.0"
+  }
+}

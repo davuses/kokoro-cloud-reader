@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kokoro Cloud Reader — Settings</title>
+    <link rel="stylesheet" href="../shared/tokens.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div class="hero-brand">
+          <img src="../icons/icon48.png" alt="" width="38" height="38" />
+          <div>
+            <h1>Kokoro Cloud Reader</h1>
+            <p class="hero-sub">Firefox Android & Desktop · Remote TTS Profiles, Highlights & Mobile Controls</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Section 1: Provider Profiles -->
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2>TTS Provider Profiles</h2>
+            <p class="section-sub">Switch profiles anytime in one tap. API keys stay strictly on this device.</p>
+          </div>
+          <div class="add-wrap">
+            <select id="addPresetSelect" class="compact-input" aria-label="New profile preset">
+              <option value="kokoro-fastapi">+ GCP Kokoro</option>
+              <option value="openai">+ OpenAI TTS</option>
+              <option value="elevenlabs">+ ElevenLabs</option>
+            </select>
+            <button type="button" class="btn-secondary" id="addProfileBtn">Add</button>
+          </div>
+        </div>
+
+        <div class="profile-tabs" id="profileTabs" role="tablist" aria-label="Saved TTS profiles"></div>
+
+        <form id="profileForm" class="form-stack" autocomplete="off">
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Profile Name</span>
+              <input type="text" id="pName" required placeholder="GCP Kokoro" />
+            </label>
+            <label class="field">
+              <span>Provider Type</span>
+              <select id="pProvider">
+                <option value="kokoro-fastapi">GCP Kokoro-FastAPI (OpenAI-compat)</option>
+                <option value="openai">OpenAI TTS</option>
+                <option value="elevenlabs">ElevenLabs</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Base URL</span>
+            <input type="url" id="pBaseUrl" placeholder="https://kokoro-tts-xxxx-uc.a.run.app" />
+            <small class="hint" id="baseUrlHint">Root URL without trailing slash (e.g. Cloud Run URL or http://127.0.0.1:8880).</small>
+          </label>
+
+          <label class="field">
+            <span>API Key / Bearer Token</span>
+            <div class="secret-row">
+              <input type="password" id="pApiKey" placeholder="API key or Bearer token" />
+              <button type="button" class="btn-ghost" id="toggleKeyBtn">Show</button>
+            </div>
+            <small class="hint">Optional for open self-hosted Kokoro; required for OpenAI &amp; ElevenLabs.</small>
+          </label>
+
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Model</span>
+              <input type="text" id="pModel" placeholder="kokoro" />
+            </label>
+            <label class="field">
+              <span>Audio Format</span>
+              <select id="pFormat">
+                <option value="mp3">MP3 (Universal, low cellular data)</option>
+                <option value="opus">Opus (Smallest bandwidth)</option>
+                <option value="wav">WAV (Uncompressed)</option>
+                <option value="mp3_44100_128">ElevenLabs MP3 128k</option>
+                <option value="mp3_22050_32">ElevenLabs MP3 32k (Data saver)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <span>Voice</span>
+              <button type="button" class="btn-link" id="fetchVoicesBtn">Fetch Live Voices</button>
+            </div>
+            <div class="form-grid-2">
+              <select id="pVoiceSelect" aria-label="Choose curated or fetched voice"></select>
+              <input type="text" id="pVoiceCustom" placeholder="Custom voice ID" aria-label="Voice ID" />
+            </div>
+          </div>
+
+          <!-- Kokoro Voice Blender (only shown for kokoro-fastapi) -->
+          <div class="subpanel" id="blendPanel">
+            <div class="subpanel-head">
+              <strong>Kokoro Voice Blend (Optional)</strong>
+              <code id="blendPreview">af_heart</code>
+            </div>
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Blend With</span>
+                <select id="pBlendVoice"></select>
+              </label>
+              <label class="field">
+                <span>Blend Ratio (<span id="blendRatioLabel">50%</span>)</span>
+                <input type="range" id="pBlendRatio" min="0" max="100" step="5" value="50" />
+              </label>
+            </div>
+          </div>
+
+          <div class="toggle-list">
+            <label class="switch-row" id="tsToggleRow">
+              <div>
+                <strong>Word-level timestamps</strong>
+                <small>Uses /dev/captioned_speech (Kokoro) or /with-timestamps (ElevenLabs) for synced word highlighting.</small>
+              </div>
+              <input type="checkbox" id="pUseTimestamps" />
+            </label>
+
+            <label class="switch-row">
+              <div>
+                <strong>Send playback speed to API (Native prosody)</strong>
+                <small>Off = instant $0 client-side speed scrubbing. On = API native cadence (re-fetches future chunks on change).</small>
+              </div>
+              <input type="checkbox" id="pUseApiSpeed" />
+            </label>
+          </div>
+
+          <details class="advanced">
+            <summary>Advanced Auth, Cold-Start Timeout & Cost Rate</summary>
+            <div class="form-grid-2 adv-body">
+              <label class="field">
+                <span>Auth Header Name</span>
+                <input type="text" id="pAuthHeader" placeholder="Authorization" />
+              </label>
+              <label class="field">
+                <span>Auth Header Prefix</span>
+                <input type="text" id="pAuthPrefix" placeholder="Bearer " />
+              </label>
+              <label class="field">
+                <span>Timeout (seconds)</span>
+                <input type="number" id="pTimeoutSec" min="5" max="120" step="1" />
+                <small class="hint">Use 30–45s for Cloud Run scale-from-zero.</small>
+              </label>
+              <label class="field">
+                <span>Est. USD per 1M chars</span>
+                <input type="number" id="pCostRate" min="0" max="1000" step="1" />
+                <small class="hint">0 = Self-hosted · OpenAI tts-1 ≈ 15 · ElevenLabs Flash ≈ 150.</small>
+              </label>
+            </div>
+          </details>
+
+          <div class="btn-bar">
+            <button type="submit" class="btn-primary" id="saveProfileBtn">Save Profile</button>
+            <button type="button" class="btn-secondary" id="testConnBtn">Test / Wake Server</button>
+            <button type="button" class="btn-secondary" id="setActiveBtn">Set Active</button>
+            <button type="button" class="btn-danger" id="deleteProfileBtn">Delete</button>
+          </div>
+
+          <div class="status-banner" id="profileStatus" hidden role="status"></div>
+        </form>
+      </section>
+
+      <!-- Section 2: Mobile Config Transfer (JSON Copy/Paste) -->
+      <section class="card">
+        <h2>Quick Config Transfer (PC ↔ Android)</h2>
+        <p class="section-sub">Configure URLs & keys comfortably on desktop, copy JSON, and paste straight into Firefox for Android.</p>
+
+        <div class="transfer-actions">
+          <label class="inline-check">
+            <input type="checkbox" id="includeKeysCheck" />
+            <span>Include API keys when copying</span>
+          </label>
+          <button type="button" class="btn-secondary" id="copyConfigBtn">Copy Config JSON</button>
+        </div>
+
+        <label class="field" style="margin-top: 10px;">
+          <span>Paste Config JSON to Import</span>
+          <textarea id="importJsonArea" rows="4" placeholder='{"kokoroCloudReaderConfig": 1, "profiles": [...]}'></textarea>
+        </label>
+        <div class="btn-bar">
+          <button type="button" class="btn-primary" id="importConfigBtn">Import Config</button>
+        </div>
+        <div class="status-banner" id="transferStatus" hidden role="status"></div>
+      </section>
+
+      <!-- Section 3: Mobile UI & Reading Preferences -->
+      <section class="card">
+        <h2>Mobile UI & Reading Preferences</h2>
+
+        <div class="toggle-list">
+          <label class="switch-row">
+            <div>
+              <strong>Floating edge trigger button</strong>
+              <small>1-tap frosted play button docked to the screen edge on readable articles (vertically draggable).</small>
+            </div>
+            <input type="checkbox" id="optFloatingTrigger" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Bottom "Read selection" pill</strong>
+              <small>Appears at the bottom edge when text is selected — avoids Android's native Copy toolbar.</small>
+            </div>
+            <input type="checkbox" id="optSelectionPill" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Adaptive chunking</strong>
+              <small>Keeps the 1st sentence short for fast TTFA, then batches 350–500 chars for smooth screen-off listening.</small>
+            </div>
+            <input type="checkbox" id="optAdaptiveChunking" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Skip citations, footnotes & raw URLs</strong>
+              <small>Drops [1], [citation needed], and converts bare URLs to readable domains.</small>
+            </div>
+            <input type="checkbox" id="optSkipCitations" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Word-by-word highlighting</strong>
+              <small>Automatically active on timestamped APIs (Kokoro captioned & ElevenLabs); adapts to sentence highlight on OpenAI.</small>
+            </div>
+            <input type="checkbox" id="optWordHighlight" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Sentence highlighting & Auto-scroll</strong>
+              <small>Highlights active text and scrolls smoothly unless you scroll manually.</small>
+            </div>
+            <input type="checkbox" id="optHighlight" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <strong>Read code blocks (&lt;pre&gt;)</strong>
+              <small>Off by default so technical articles skip raw code dumps.</small>
+            </div>
+            <input type="checkbox" id="optReadCode" />
+          </label>
+        </div>
+
+        <div class="form-grid-3" style="margin-top: 14px;">
+          <label class="field">
+            <span>Article Extraction</span>
+            <select id="optExtraction">
+              <option value="smart">Smart Article (Recommended)</option>
+              <option value="all">All Visible Text</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Trigger Edge</span>
+            <select id="optTriggerSide">
+              <option value="right">Right Edge</option>
+              <option value="left">Left Edge</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Lookahead Prefetch</span>
+            <select id="optLookahead">
+              <option value="1">1 chunk ahead</option>
+              <option value="2">2 chunks (Recommended)</option>
+              <option value="3">3 chunks (Flaky cellular)</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="mutedDomainsWrap" hidden style="margin-top: 14px;">
+          <span class="mini-head">Sites with floating button muted</span>
+          <div class="chip-list" id="mutedDomainsList"></div>
+        </div>
+      </section>
+
+      <!-- Section 4: Audio Cache -->
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2>Offline Audio Cache</h2>
+            <p class="section-sub">Caches synthesized audio & timestamps locally (50 MB LRU) so rewinds and Reader Tab handoffs cost $0.</p>
+          </div>
+        </div>
+        <label class="switch-row" style="margin-bottom: 12px;">
+          <div>
+            <strong>Enable IndexedDB audio cache</strong>
+            <small id="cacheStatsText">Checking cache…</small>
+          </div>
+          <input type="checkbox" id="optCacheEnabled" />
+        </label>
+        <button type="button" class="btn-secondary" id="clearCacheBtn">Clear Audio Cache</button>
+      </section>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

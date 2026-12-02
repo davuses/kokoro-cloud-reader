@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kokoro Cloud Reader</title>
+    <link rel="stylesheet" href="../shared/tokens.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <img src="../icons/icon32.png" alt="" width="26" height="26" />
+          <div>
+            <h1 class="title">Kokoro Cloud</h1>
+            <div class="subtitle" id="statusSubtitle">Remote TTS Reader</div>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="openOptionsBtn" aria-label="Open settings" title="Settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/>
+          </svg>
+        </button>
+      </header>
+
+      <section class="card profile-card">
+        <label class="field-label" for="profileSelect">TTS Profile</label>
+        <div class="profile-row">
+          <select id="profileSelect" class="select"></select>
+          <span class="config-pill" id="configPill">Ready</span>
+        </div>
+        <div class="setup-callout" id="setupCallout" hidden>
+          <p id="setupMsg">Add your server URL or API key in Settings to start listening.</p>
+          <button type="button" class="btn-secondary small" id="setupBtn">Configure Profile</button>
+        </div>
+      </section>
+
+      <section class="card page-card" id="pageCard">
+        <div class="page-title" id="pageTitle">Inspecting active tab…</div>
+        <div class="page-meta">
+          <span id="pageStats">—</span>
+          <span class="cost-badge" id="costBadge">—</span>
+        </div>
+
+        <div class="action-stack">
+          <button type="button" class="btn-primary" id="readPageBtn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.14-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+            </svg>
+            <span>Read Article</span>
+          </button>
+
+          <div class="secondary-grid">
+            <button type="button" class="btn-secondary" id="readerTabBtn">Open Reader Tab</button>
+            <button type="button" class="btn-secondary" id="readSelBtn" hidden>Read Selection</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card playback-card" id="playbackCard" hidden>
+        <div class="pb-header">
+          <span class="pb-status" id="pbStatus">Playing</span>
+          <span class="pb-counter" id="pbCounter">1 / 10</span>
+        </div>
+        <div class="pb-track"><div class="pb-fill" id="pbFill"></div></div>
+        <div class="pb-controls">
+          <button type="button" class="pb-btn" id="prevBtn" aria-label="Previous passage">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+          </button>
+          <button type="button" class="pb-btn primary" id="toggleBtn" aria-label="Play or pause">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path id="toggleIconPath" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+          </button>
+          <button type="button" class="pb-btn" id="nextBtn" aria-label="Next passage">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+          </button>
+          <button type="button" class="pb-btn danger" id="stopBtn" aria-label="Stop reading">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="card speed-card">
+        <div class="speed-header">
+          <span class="field-label">Playback Speed</span>
+          <span class="speed-val" id="speedVal">1.0×</span>
+        </div>
+        <div class="speed-pills" id="speedPills"></div>
+      </section>
+
+      <footer class="footer-row" id="domainFooter" hidden>
+        <label class="toggle-row">
+          <span id="muteLabel">Floating button on this site</span>
+          <input type="checkbox" id="siteTriggerToggle" />
+        </label>
+      </footer>
+
+      <div class="notice" id="noticeBox" hidden></div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

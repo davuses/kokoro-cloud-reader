@@ -1,0 +1,74 @@
+{
+  "manifest_version": 3,
+  "name": "Kokoro Cloud Reader",
+  "short_name": "Kokoro Cloud",
+  "version": "1.0.0",
+  "description": "Read web articles aloud on Firefox for Android & Desktop via remote TTS APIs (GCP Kokoro-FastAPI, OpenAI, ElevenLabs) with word highlighting, lock-screen controls, and a distraction-free Reader Tab.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kokoro-cloud-reader@sakana.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "140.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Kokoro Cloud Reader",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "player-frame/player-frame.html",
+        "player-frame/player-frame.js",
+        "fonts/plus-jakarta-sans.woff2"
+      ],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; media-src 'self' blob: data:"
+  }
+}

@@ -1,0 +1,36 @@
+/* Kokoro Cloud Reader — In-Page CSS Custom Highlight Styles (Firefox 140+ Android & Desktop) */
+::highlight(kcr-current) {
+  background-color: rgba(239, 90, 56, 0.16);
+  color: #111214;
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 70, 38, 0.45);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+::highlight(kcr-block) {
+  background-color: rgba(217, 70, 38, 0.055);
+}
+
+::highlight(kcr-word) {
+  background-color: rgba(217, 70, 38, 0.34);
+  color: #111214;
+}
+
+::highlight(kcr-current-dark) {
+  background-color: rgba(239, 90, 56, 0.28);
+  color: #f8fafc;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 133, 105, 0.55);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+::highlight(kcr-block-dark) {
+  background-color: rgba(239, 90, 56, 0.10);
+}
+
+::highlight(kcr-word-dark) {
+  background-color: rgba(239, 90, 56, 0.56);
+  color: #ffffff;
+}

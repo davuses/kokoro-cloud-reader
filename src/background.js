@@ -1,0 +1,174 @@
+// Stateless Firefox MV3 Event Page:
+//  - Holds API keys exclusively in browser.storage.local (never exposed to webpage content scripts)
+//  - Proxies CORS-free remote TTS fetches to GCP Kokoro-FastAPI, OpenAI, and ElevenLabs
+//  - Manages IndexedDB SHA-256 audio chunk cache
+//  - Launches Distraction-Free Reader Tabs and relays popup commands safely
+import { ext, MSG, ERR_CODE, TtsError } from "./shared/protocol.js";
+import { getSettings, getActiveProfile } from "./shared/settings.js";
+import { AudioChunkCache } from "./shared/cache.js";
+import {
+  cacheKeyForRequest,
+  synthesizeWithProvider,
+  fetchProviderVoices,
+  testProviderConnection,
+} from "./providers/index.js";
+
+const cache = new AudioChunkCache();
+const READER_PREFIX = "kcr_reader_doc_";
+const MAX_READER_DOCS = 8;
+
+function isExtensionPage(sender) {
+  try {
+    const extRoot = ext.runtime.getURL("");
+    return Boolean(sender?.url && sender.url.startsWith(extRoot));
+  } catch {
+    return false;
+  }
+}
+
+function serializeError(err, profileId = "") {
+  if (err instanceof TtsError) return err.toJSON();
+  return {
+    message: err?.message || "Unexpected TTS error",
+    code: ERR_CODE.NETWORK,
+    status: 0,
+    retryable: false,
+    profileId,
+  };
+}
+
+async function handleSynthesize(msg) {
+  const settings = await getSettings();
+  const profile =
+    (msg.profileId && settings.profiles.find((p) => p.id === msg.profileId)) ||
+    getActiveProfile(settings);
+  const text = String(msg.text || "").trim();
+  if (!text) {
+    return { ok: false, error: serializeError(new TtsError("Empty text chunk", { code: ERR_CODE.CONFIG }), profile?.id) };
+  }
+
+  const speed = Number(msg.speed ?? settings.speed ?? 1.0);
+  const wantTimestamps = Boolean(msg.wantTimestamps ?? settings.wordHighlight);
+  const t0 = Date.now();
+
+  try {
+    const key = await cacheKeyForRequest(profile, { text, speed, wantTimestamps });
+    if (settings.cacheEnabled && !msg.bypassCache) {
+      const hit = await cache.get(key);
+      if (hit && hit.audioBytes?.byteLength > 0) {
+        return {
+          ok: true,
+          audioBytes: hit.audioBytes,
+          mimeType: hit.mimeType,
+          timestamps: hit.timestamps,
+          fromCache: true,
+          profileId: profile.id,
+          profileName: profile.name,
+          provider: profile.provider,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+    }
+
+    const res = await synthesizeWithProvider(profile, { text, speed, wantTimestamps });
+    if (settings.cacheEnabled && res.audioBytes?.byteLength > 0) {
+      cache.set(key, {
+        audioBytes: res.audioBytes,
+        mimeType: res.mimeType,
+        timestamps: res.timestamps,
+      });
+    }
+    return {
+      ok: true,
+      audioBytes: res.audioBytes,
+      mimeType: res.mimeType,
+      timestamps: res.timestamps,
+      fromCache: false,
+      profileId: profile.id,
+      profileName: profile.name,
+      provider: profile.provider,
+      elapsedMs: Date.now() - t0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: serializeError(err, profile?.id),
+      profileId: profile?.id || "",
+      profileName: profile?.name || "",
+    };
+  }
+}
+
+async function resolveProfileForExtensionPage(msg, sender) {
+  if (msg.profile && isExtensionPage(sender)) {
+    return msg.profile;
+  }
+  const settings = await getSettings();
+  return (msg.profileId && settings.profiles.find((p) => p.id === msg.profileId)) || getActiveProfile(settings);
+}
+
+async function handleOpenReaderTab(article) {
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const key = `${READER_PREFIX}${id}`;
+  await ext.storage.local.set({ [key]: article });
+
+  // Prune older stored reader snapshots so local storage stays tidy
+  try {
+    const all = await ext.storage.local.get(null);
+    const entries = Object.entries(all)
+      .filter(([k]) => k.startsWith(READER_PREFIX))
+      .sort((a, b) => (b[1]?.extractedAt || 0) - (a[1]?.extractedAt || 0));
+    if (entries.length > MAX_READER_DOCS) {
+      const toRemove = entries.slice(MAX_READER_DOCS).map(([k]) => k);
+      await ext.storage.local.remove(toRemove);
+    }
+  } catch {}
+
+  const url = ext.runtime.getURL(`reader/reader.html?id=${encodeURIComponent(id)}`);
+  const tab = await ext.tabs.create({ url });
+  return { ok: true, id, tabId: tab?.id ?? null };
+}
+
+async function handleGetReaderDoc(id) {
+  if (!id) return { ok: false, error: "Missing reader document id" };
+  const key = `${READER_PREFIX}${id}`;
+  const stored = await ext.storage.local.get(key);
+  const doc = stored?.[key] || null;
+  if (!doc) return { ok: false, error: "Article snapshot expired or not found" };
+  return { ok: true, doc };
+}
+
+ext.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return undefined;
+
+  switch (msg.type) {
+    case MSG.SYNTHESIZE:
+      return handleSynthesize(msg);
+
+    case MSG.FETCH_VOICES:
+      return resolveProfileForExtensionPage(msg, sender)
+        .then((profile) => fetchProviderVoices(profile))
+        .then((res) => ({ ok: true, ...res }))
+        .catch((err) => ({ ok: false, error: serializeError(err) }));
+
+    case MSG.TEST_CONNECTION:
+      return resolveProfileForExtensionPage(msg, sender)
+        .then((profile) => testProviderConnection(profile))
+        .catch((err) => ({ ok: false, error: serializeError(err) }));
+
+    case MSG.OPEN_READER_TAB:
+      return handleOpenReaderTab(msg.article).catch((err) => ({ ok: false, error: err?.message || "Failed to open Reader Tab" }));
+
+    case MSG.GET_READER_DOC:
+      return handleGetReaderDoc(msg.id);
+
+    case MSG.CACHE_INFO:
+      return cache.stats().then((stats) => ({ ok: true, ...stats }));
+
+    case MSG.CACHE_CLEAR:
+      return cache.clear().then(() => ({ ok: true }));
+
+    default:
+      return undefined;
+  }
+});

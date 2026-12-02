@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kokoro Cloud Reader</title>
+    <link rel="stylesheet" href="../shared/tokens.css" />
+    <link rel="stylesheet" href="reader.css" />
+  </head>
+  <body data-theme="light">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <img src="../icons/icon32.png" alt="" width="22" height="22" />
+          <span class="site-label" id="siteLabel">Reader Tab</span>
+        </div>
+
+        <div class="topbar-tools">
+          <select id="profileSelect" class="compact-select" aria-label="Active TTS profile"></select>
+          <div class="theme-group" role="group" aria-label="Reader theme">
+            <button type="button" class="theme-btn" data-theme="light" aria-label="Light theme">L</button>
+            <button type="button" class="theme-btn" data-theme="sepia" aria-label="Sepia theme">S</button>
+            <button type="button" class="theme-btn" data-theme="dark" aria-label="Dark theme">D</button>
+          </div>
+          <button type="button" class="font-btn" id="fontDec" aria-label="Decrease text size">A−</button>
+          <button type="button" class="font-btn" id="fontInc" aria-label="Increase text size">A+</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="article-shell" id="articleShell">
+      <div class="article-header">
+        <h1 class="article-title" id="articleTitle">Loading article…</h1>
+        <div class="article-meta">
+          <a id="sourceLink" href="#" target="_blank" rel="noopener noreferrer">Source</a>
+          <span class="dot">·</span>
+          <span id="charMeta">0 chars</span>
+          <span class="dot">·</span>
+          <span id="costMeta">Self-hosted</span>
+        </div>
+        <p class="tap-hint">Tap any paragraph to jump playback directly there. Immune to site CSP and survives tab switches.</p>
+      </div>
+
+      <article class="article-body" id="articleBody"></article>
+
+      <div class="empty-state" id="emptyState" hidden>
+        <h2>No article loaded</h2>
+        <p id="emptyMsg">Open any webpage and tap "Open in Reader Tab" from Kokoro Cloud Reader.</p>
+      </div>
+    </main>
+
+    <footer class="transport-dock" aria-label="Audio transport controls">
+      <div class="transport-card">
+        <div class="progress-wrap" id="progressWrap" role="slider" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+
+        <div class="status-row">
+          <span class="status-badge" id="statusBadge">Ready</span>
+          <span class="batch-counter" id="batchCounter">0 / 0</span>
+        </div>
+
+        <div class="error-banner" id="errorBanner" hidden>
+          <div id="errorText"></div>
+          <div class="error-actions" id="errorActions"></div>
+        </div>
+
+        <div class="controls-row">
+          <button type="button" class="speed-pill" id="speedBtn" aria-label="Playback speed">1.0×</button>
+          <div class="center-controls">
+            <button type="button" class="ctrl-btn" id="prevBtn" aria-label="Previous passage">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+            </button>
+            <button type="button" class="play-btn" id="playBtn" aria-label="Play or pause">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                <path id="playIconPath" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.14-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+              </svg>
+            </button>
+            <button type="button" class="ctrl-btn" id="nextBtn" aria-label="Next passage">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+            </button>
+          </div>
+          <button type="button" class="ctrl-btn" id="optionsBtn" aria-label="Extension settings" title="Settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="reader.js"></script>
+  </body>
+</html>
