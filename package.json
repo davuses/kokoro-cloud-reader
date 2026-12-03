@@ -6,10 +6,13 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "build:chrome": "node build.mjs --target=chrome",
+    "build:all": "node build.mjs --target=all",
     "watch": "node build.mjs --watch",
     "icons": "node scripts/make-icons.mjs",
     "lint:ext": "web-ext lint --source-dir dist --self-hosted",
     "pack": "web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest",
+    "pack:chrome": "node scripts/pack-chrome.mjs",
     "sign:unlisted": "node scripts/sign-unlisted.mjs",
     "update:manifest": "node scripts/update-manifest.mjs",
     "android:run": "web-ext run --target=firefox-android --source-dir dist",

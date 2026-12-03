@@ -1,5 +1,19 @@
 // Audio MIME detection, base64 decoding, and word-timestamp normalization & DOM offset alignment.
 
+export function arrayBufferToBase64(arrayBuffer) {
+  const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer || 0);
+  if (!bytes.byteLength) return "";
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  const CHUNK = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
 export function base64ToArrayBuffer(b64) {
   const clean = String(b64 || "").replace(/\s+/g, "");
   if (!clean) return new ArrayBuffer(0);

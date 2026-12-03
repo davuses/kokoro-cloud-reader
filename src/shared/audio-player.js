@@ -6,7 +6,7 @@
 //  - Manual-only failover on errors (never silently switches to a paid provider)
 //  - Automatic Tier-2 moz-extension:// player-frame fallback if a webpage's media-src CSP blocks blob: audio
 import { ext, MSG } from "./protocol.js";
-import { alignTimestampsToBatch, findCueAtTime } from "../providers/timestamps.js";
+import { alignTimestampsToBatch, base64ToArrayBuffer, findCueAtTime } from "../providers/timestamps.js";
 import { computeInterBatchPauseMs } from "./chunker.js";
 
 const WAKE_HINT_MS = 2500;
@@ -414,8 +414,9 @@ export class RemoteAudioPlayer {
         item.error = err;
         throw err;
       }
-      const bytes =
-        res.audioBytes instanceof ArrayBuffer
+      const bytes = res.audioBase64
+        ? base64ToArrayBuffer(res.audioBase64)
+        : res.audioBytes instanceof ArrayBuffer
           ? res.audioBytes
           : res.audioBytes?.buffer
             ? res.audioBytes.buffer.slice(res.audioBytes.byteOffset, res.audioBytes.byteOffset + res.audioBytes.byteLength)

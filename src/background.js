@@ -12,6 +12,18 @@ import {
   fetchProviderVoices,
   testProviderConnection,
 } from "./providers/index.js";
+import { arrayBufferToBase64 } from "./providers/timestamps.js";
+
+// Chrome MV3 JSON-serializes runtime.sendMessage responses (turning ArrayBuffer into {}),
+// whereas Firefox uses structured clone. Send base64 on Chrome and zero-copy ArrayBuffer on Firefox.
+const NEEDS_BASE64_IPC = typeof globalThis.browser === "undefined";
+
+function packAudioPayload(audioBytes) {
+  if (NEEDS_BASE64_IPC) {
+    return { audioBase64: arrayBufferToBase64(audioBytes) };
+  }
+  return { audioBytes: audioBytes.slice(0) };
+}
 
 const cache = new AudioChunkCache();
 const inFlight = new Map(); // cacheKey -> Promise<providerResult> (single-flight dedup)
@@ -60,7 +72,7 @@ async function handleSynthesize(msg, sender) {
       if (hit && hit.audioBytes?.byteLength > 0) {
         return {
           ok: true,
-          audioBytes: hit.audioBytes,
+          ...packAudioPayload(hit.audioBytes),
           mimeType: hit.mimeType,
           timestamps: hit.timestamps,
           fromCache: true,
@@ -115,7 +127,7 @@ async function handleSynthesize(msg, sender) {
     const res = await entry.promise;
     return {
       ok: true,
-      audioBytes: res.audioBytes.slice(0),
+      ...packAudioPayload(res.audioBytes),
       mimeType: res.mimeType,
       timestamps: res.timestamps,
       fromCache: false,
@@ -173,71 +185,93 @@ async function handleGetReaderDoc(id) {
   return { ok: true, doc };
 }
 
-ext.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return undefined;
+ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return false;
 
-  switch (msg.type) {
-    case MSG.SYNTHESIZE:
-      return handleSynthesize(msg, sender);
+  const dispatch = async () => {
+    switch (msg.type) {
+      case MSG.SYNTHESIZE:
+        return handleSynthesize(msg, sender);
 
-    case MSG.CANCEL_SYNTH: {
-      const tabId = sender?.tab?.id ?? -1;
-      let cancelled = 0;
-      for (const [k, entry] of inFlight.entries()) {
-        if (entry.tabId === tabId) {
-          try {
-            entry.ac?.abort();
-          } catch {}
-          inFlight.delete(k);
-          cancelled++;
+      case MSG.CANCEL_SYNTH: {
+        const tabId = sender?.tab?.id ?? -1;
+        let cancelled = 0;
+        for (const [k, entry] of inFlight.entries()) {
+          if (entry.tabId === tabId) {
+            try {
+              entry.ac?.abort();
+            } catch {}
+            inFlight.delete(k);
+            cancelled++;
+          }
         }
+        return { ok: true, cancelled };
       }
-      return Promise.resolve({ ok: true, cancelled });
+
+      case MSG.FETCH_VOICES:
+        try {
+          const profile = await resolveProfileForExtensionPage(msg, sender);
+          const res = await fetchProviderVoices(profile);
+          return { ok: true, ...res };
+        } catch (err) {
+          return { ok: false, error: serializeError(err) };
+        }
+
+      case MSG.TEST_CONNECTION:
+        try {
+          const profile = await resolveProfileForExtensionPage(msg, sender);
+          return await testProviderConnection(profile);
+        } catch (err) {
+          return { ok: false, error: serializeError(err) };
+        }
+
+      case MSG.OPEN_READER_TAB:
+        return handleOpenReaderTab(msg.article).catch((err) => ({ ok: false, error: err?.message || "Failed to open Reader Tab" }));
+
+      case MSG.GET_READER_DOC:
+        return handleGetReaderDoc(msg.id);
+
+      case MSG.CACHE_INFO:
+        return { ok: true, ...(await cache.stats()) };
+
+      case MSG.CACHE_CLEAR:
+        await cache.clear();
+        return { ok: true };
+
+      default:
+        return undefined;
     }
+  };
 
-    case MSG.FETCH_VOICES:
-      return resolveProfileForExtensionPage(msg, sender)
-        .then((profile) => fetchProviderVoices(profile))
-        .then((res) => ({ ok: true, ...res }))
-        .catch((err) => ({ ok: false, error: serializeError(err) }));
-
-    case MSG.TEST_CONNECTION:
-      return resolveProfileForExtensionPage(msg, sender)
-        .then((profile) => testProviderConnection(profile))
-        .catch((err) => ({ ok: false, error: serializeError(err) }));
-
-    case MSG.OPEN_READER_TAB:
-      return handleOpenReaderTab(msg.article).catch((err) => ({ ok: false, error: err?.message || "Failed to open Reader Tab" }));
-
-    case MSG.GET_READER_DOC:
-      return handleGetReaderDoc(msg.id);
-
-    case MSG.CACHE_INFO:
-      return cache.stats().then((stats) => ({ ok: true, ...stats }));
-
-    case MSG.CACHE_CLEAR:
-      return cache.clear().then(() => ({ ok: true }));
-
-    default:
-      return undefined;
-  }
+  dispatch()
+    .then((result) => {
+      if (result !== undefined) sendResponse(result);
+    })
+    .catch((err) => {
+      sendResponse({ ok: false, error: serializeError(err) });
+    });
+  return true;
 });
 
 // ---- Desktop Context Menu & Keyboard Commands (safely no-op on Firefox for Android) ----
 function setupContextMenus() {
   if (!ext.contextMenus?.create) return;
+  const createAll = () => {
+    const items = [
+      { id: "kcr-read-selection", title: "Read selection with Kokoro", contexts: ["selection"] },
+      { id: "kcr-read-page", title: "Read article with Kokoro", contexts: ["page"] },
+      { id: "kcr-open-reader", title: "Open in Kokoro Reader Tab", contexts: ["page", "selection"] },
+    ];
+    for (const item of items) {
+      try {
+        ext.contextMenus.create(item);
+      } catch {}
+    }
+  };
   try {
-    ext.contextMenus.removeAll().catch?.(() => {});
-  } catch {}
-  const items = [
-    { id: "kcr-read-selection", title: "Read selection with Kokoro", contexts: ["selection"] },
-    { id: "kcr-read-page", title: "Read article with Kokoro", contexts: ["page"] },
-    { id: "kcr-open-reader", title: "Open in Kokoro Reader Tab", contexts: ["page", "selection"] },
-  ];
-  for (const item of items) {
-    try {
-      ext.contextMenus.create(item);
-    } catch {}
+    ext.contextMenus.removeAll(() => createAll());
+  } catch {
+    createAll();
   }
 }
 

@@ -1090,13 +1090,13 @@ function main() {
   }
   init().catch(() => {});
 
-  // ---- Popup <-> Content Script message bridge ----
-  ext.runtime.onMessage.addListener((msg) => {
-    if (!msg || typeof msg !== "object" || !isAlive()) return undefined;
-    switch (msg.type) {
-      case MSG.GET_PAGE_INFO: {
-        return getSettings().then((s) => {
-          settings = s;
+  // ---- Popup <-> Content Script message bridge (Chrome + Firefox MV3 compatible) ----
+  ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || typeof msg !== "object" || !isAlive()) return false;
+    const handle = async () => {
+      switch (msg.type) {
+        case MSG.GET_PAGE_INFO: {
+          settings = await getSettings();
           const probe = extractDoc();
           const selText = window.getSelection()?.toString().trim() || "";
           const profile = getActiveProfile(settings);
@@ -1115,58 +1115,67 @@ function main() {
             isMutedDomain: settings.mutedDomains.includes(currentDomain),
             playback: player.getState(),
           };
-        });
-      }
-      case MSG.GET_PLAYBACK_STATE:
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.START_READING:
-        return startReading({ selectionOnly: false, mode: msg.mode || null, startIdx: msg.startIdx || 0 });
-      case MSG.START_SELECTION:
-        return startReading({ selectionOnly: true });
-      case MSG.EXTRACT_FOR_READER:
-        return openInReaderTab();
-      case MSG.PAUSE:
-        player.pause();
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.RESUME:
-        return player.resume().then(() => ({ ok: true, playback: player.getState() }));
-      case MSG.TOGGLE:
-        player.toggle();
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.TOGGLE_OR_START: {
-        if (player.getState().active) {
-          player.toggle();
-          return Promise.resolve({ ok: true, playback: player.getState() });
         }
-        const selText = window.getSelection()?.toString().trim() || "";
-        return startReading({ selectionOnly: selText.length >= 6 });
-      }
-      case MSG.STOP:
-        player.stop();
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.NEXT:
-        player.next();
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.PREV:
-        player.prev();
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.SEEK_TO:
-        player.seekTo(Number(msg.index) || 0);
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.SET_SPEED:
-        player.setSpeed(Number(msg.speed) || 1.0);
-        return Promise.resolve({ ok: true, playback: player.getState() });
-      case MSG.SWITCH_PROFILE:
-        return getSettings().then(async (s) => {
-          settings = s;
+        case MSG.GET_PLAYBACK_STATE:
+          return { ok: true, playback: player.getState() };
+        case MSG.START_READING:
+          return startReading({ selectionOnly: false, mode: msg.mode || null, startIdx: msg.startIdx || 0 });
+        case MSG.START_SELECTION:
+          return startReading({ selectionOnly: true });
+        case MSG.EXTRACT_FOR_READER:
+          return openInReaderTab();
+        case MSG.PAUSE:
+          player.pause();
+          return { ok: true, playback: player.getState() };
+        case MSG.RESUME:
+          await player.resume();
+          return { ok: true, playback: player.getState() };
+        case MSG.TOGGLE:
+          player.toggle();
+          return { ok: true, playback: player.getState() };
+        case MSG.TOGGLE_OR_START: {
+          if (player.getState().active) {
+            player.toggle();
+            return { ok: true, playback: player.getState() };
+          }
+          const selText = window.getSelection()?.toString().trim() || "";
+          return startReading({ selectionOnly: selText.length >= 6 });
+        }
+        case MSG.STOP:
+          player.stop();
+          return { ok: true, playback: player.getState() };
+        case MSG.NEXT:
+          player.next();
+          return { ok: true, playback: player.getState() };
+        case MSG.PREV:
+          player.prev();
+          return { ok: true, playback: player.getState() };
+        case MSG.SEEK_TO:
+          player.seekTo(Number(msg.index) || 0);
+          return { ok: true, playback: player.getState() };
+        case MSG.SET_SPEED:
+          player.setSpeed(Number(msg.speed) || 1.0);
+          return { ok: true, playback: player.getState() };
+        case MSG.SWITCH_PROFILE: {
+          settings = await getSettings();
           const p = settings.profiles.find((x) => x.id === msg.profileId) || getActiveProfile(settings);
           if (player.getState().active) {
             await player.switchProfile(p, { autoPlay: Boolean(msg.autoPlay) });
           }
           return { ok: true, playback: player.getState() };
-        });
-      default:
-        return undefined;
-    }
+        }
+        default:
+          return undefined;
+      }
+    };
+
+    handle()
+      .then((res) => {
+        if (res !== undefined) sendResponse(res);
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, error: err?.message || "Content script error" });
+      });
+    return true;
   });
 }
