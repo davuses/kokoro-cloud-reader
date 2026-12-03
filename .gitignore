@@ -4,6 +4,9 @@ web-ext-artifacts/
 .cache/
 test/screenshots/
 .env
+.env.yaml
+.cloud-run-config.json
+cloud-run/models/
 *.xpi
 *.zip
 *.log

@@ -1,0 +1,13 @@
+{
+  "name": "kokoro-cloud-run-tts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-node": "^1.21.0",
+    "phonemizer": "^1.2.1"
+  }
+}
