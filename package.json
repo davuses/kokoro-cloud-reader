@@ -10,7 +10,7 @@
     "icons": "node scripts/make-icons.mjs",
     "lint:ext": "web-ext lint --source-dir dist",
     "pack": "web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest",
-    "sign:unlisted": "web-ext sign --channel=unlisted --source-dir dist --artifacts-dir web-ext-artifacts",
+    "sign:unlisted": "node scripts/sign-unlisted.mjs",
     "android:run": "web-ext run --target=firefox-android --source-dir dist",
     "desktop:run": "web-ext run --source-dir dist",
     "mock:server": "node test/mock-tts-server.mjs",
