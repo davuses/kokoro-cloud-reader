@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kokoro Cloud Reader",
   "short_name": "Kokoro Cloud",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Read web articles aloud on Firefox for Android & Desktop via remote TTS APIs (GCP Kokoro-FastAPI, OpenAI, ElevenLabs) with word highlighting, lock-screen controls, and a distraction-free Reader Tab.",
   "browser_specific_settings": {
     "gecko": {
@@ -45,8 +45,23 @@
     "storage",
     "scripting",
     "activeTab",
-    "tabs"
+    "tabs",
+    "contextMenus"
   ],
+  "commands": {
+    "read-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Read page or selection aloud (or toggle Play/Pause)"
+    },
+    "open-reader": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Open article in Distraction-Free Reader Tab"
+    }
+  },
   "host_permissions": [
     "<all_urls>"
   ],

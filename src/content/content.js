@@ -627,6 +627,54 @@ function main() {
         background: var(--kcr-accent);
         color: #fff;
       }
+
+      /* Desktop hover polish (fine pointer / hover-capable devices only) */
+      @media (hover: hover) {
+        .edge-trigger:hover {
+          background: rgba(24, 24, 30, 0.96);
+          transform: translateY(-50%) translateX(-2px);
+        }
+        .edge-trigger.left:hover {
+          transform: translateY(-50%) translateX(2px);
+        }
+        .progress-wrap:hover .progress-track {
+          height: 7px;
+          background: rgba(255, 255, 255, 0.22);
+        }
+        .icon-btn:hover {
+          background: rgba(255, 255, 255, 0.11);
+          color: var(--kcr-ink);
+        }
+        .play-btn:hover {
+          background: var(--kcr-accent-hover);
+          transform: scale(1.04);
+        }
+        .speed-btn:hover {
+          background: rgba(255, 255, 255, 0.15);
+        }
+        .profile-chip:hover {
+          background: rgba(255, 255, 255, 0.16);
+        }
+        .back-btn:hover {
+          background: rgba(239, 90, 56, 0.34);
+        }
+        .sel-play:hover {
+          color: #fff;
+        }
+        .sel-close:hover {
+          background: rgba(255, 255, 255, 0.12);
+          color: var(--kcr-ink);
+        }
+        .pill-action:hover {
+          background: rgba(255, 255, 255, 0.22);
+        }
+        .pill-action.primary:hover {
+          background: var(--kcr-accent-hover);
+        }
+        .profile-opt:hover {
+          background: rgba(255, 255, 255, 0.16);
+        }
+      }
     </style>
 
     <button class="edge-trigger" id="edgeTrigger" hidden aria-label="Read article aloud" title="Read article aloud">
@@ -666,29 +714,29 @@ function main() {
 
       <div class="controls">
         <div class="ctrl-group">
-          <button class="speed-btn" id="speedBtn" aria-label="Playback speed">1.0×</button>
+          <button class="speed-btn" id="speedBtn" aria-label="Playback speed" title="Playback speed ([ slower · ] faster)">1.0×</button>
         </div>
 
         <div class="ctrl-group">
-          <button class="icon-btn" id="prevBtn" aria-label="Previous passage">
+          <button class="icon-btn" id="prevBtn" aria-label="Previous passage" title="Previous passage (←)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
           </button>
-          <button class="play-btn" id="playBtn" aria-label="Play or pause">
+          <button class="play-btn" id="playBtn" aria-label="Play or pause" title="Play / Pause (Space)">
             <svg id="playIcon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path id="playIconPath" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
           </button>
-          <button class="icon-btn" id="nextBtn" aria-label="Next passage">
+          <button class="icon-btn" id="nextBtn" aria-label="Next passage" title="Next passage (→)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
           </button>
         </div>
 
         <div class="ctrl-group">
-          <button class="icon-btn muted" id="readerTabBtn" aria-label="Open in Reader Tab" title="Open in Distraction-Free Reader Tab">
+          <button class="icon-btn muted" id="readerTabBtn" aria-label="Open in Reader Tab" title="Open in Distraction-Free Reader Tab (Alt+Shift+D)">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5Z"/>
               <path d="M8 7h8M8 11h8M8 15h5"/>
             </svg>
           </button>
-          <button class="icon-btn muted" id="closeBtn" aria-label="Stop and close">
+          <button class="icon-btn muted" id="closeBtn" aria-label="Stop and close" title="Stop and close (Esc)">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
@@ -919,6 +967,83 @@ function main() {
     player.seekTo(idx);
   });
 
+  // ---- Desktop Keyboard Shortcuts (active only while player is open & focus isn't in an editable field) ----
+  const isEditableTarget = (t) => {
+    if (!t || t.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = t.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(t.isContentEditable);
+  };
+
+  async function stepSpeed(delta) {
+    const cur = player.speed || settings.speed || 1.0;
+    let idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.02);
+    if (idx === -1) idx = SPEED_STEPS.findIndex((s) => s > cur);
+    if (idx === -1) idx = SPEED_STEPS.length - 1;
+    const nextIdx = Math.max(0, Math.min(SPEED_STEPS.length - 1, idx + delta));
+    const next = SPEED_STEPS[nextIdx];
+    settings = await saveSettings({ speed: next });
+    player.setSpeed(next);
+    showToast(`Speed ${next.toFixed(2).replace(/\.00$/, ".0").replace(/0$/, "")}×`);
+  }
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!isAlive() || !player.getState().active) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        player.toggle();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        player.next();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        player.prev();
+      } else if (e.key === "]") {
+        e.preventDefault();
+        stepSpeed(1);
+      } else if (e.key === "[") {
+        e.preventDefault();
+        stepSpeed(-1);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        player.stop();
+      }
+    },
+    { signal },
+  );
+
+  // ---- Desktop Alt+Click any paragraph on the page to start/jump directly there ----
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!isAlive() || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target === host || host.contains(e.target)) return;
+      if (isEditableTarget(e.target)) return;
+
+      const model = docModel || extractDoc();
+      if (!model?.blocks?.length || !model?.batches?.length) return;
+      const targetNode = e.target;
+      const blockIdx = model.blocks.findIndex((b) => b.el && (b.el === targetNode || b.el.contains(targetNode)));
+      if (blockIdx < 0) return;
+
+      const batchIdx = model.batches.findIndex((bt) => bt.segments.some((s) => s.blockIdx === blockIdx));
+      if (batchIdx < 0) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      userScrolledAway = false;
+      if (player.getState().active && docModel === model) {
+        player.seekTo(batchIdx);
+      } else {
+        startReading({ selectionOnly: false, startIdx: batchIdx });
+      }
+    },
+    { capture: true, signal },
+  );
+
   // ---- Selection Pill observer ----
   document.addEventListener(
     "selectionchange",
@@ -1008,6 +1133,14 @@ function main() {
       case MSG.TOGGLE:
         player.toggle();
         return Promise.resolve({ ok: true, playback: player.getState() });
+      case MSG.TOGGLE_OR_START: {
+        if (player.getState().active) {
+          player.toggle();
+          return Promise.resolve({ ok: true, playback: player.getState() });
+        }
+        const selText = window.getSelection()?.toString().trim() || "";
+        return startReading({ selectionOnly: selText.length >= 6 });
+      }
       case MSG.STOP:
         player.stop();
         return Promise.resolve({ ok: true, playback: player.getState() });

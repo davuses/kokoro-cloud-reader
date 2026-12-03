@@ -222,3 +222,47 @@ ext.runtime.onMessage.addListener((msg, sender) => {
       return undefined;
   }
 });
+
+// ---- Desktop Context Menu & Keyboard Commands (safely no-op on Firefox for Android) ----
+function setupContextMenus() {
+  if (!ext.contextMenus?.create) return;
+  try {
+    ext.contextMenus.removeAll().catch?.(() => {});
+  } catch {}
+  const items = [
+    { id: "kcr-read-selection", title: "Read selection with Kokoro", contexts: ["selection"] },
+    { id: "kcr-read-page", title: "Read article with Kokoro", contexts: ["page"] },
+    { id: "kcr-open-reader", title: "Open in Kokoro Reader Tab", contexts: ["page", "selection"] },
+  ];
+  for (const item of items) {
+    try {
+      ext.contextMenus.create(item);
+    } catch {}
+  }
+}
+
+ext.runtime?.onInstalled?.addListener?.(() => setupContextMenus());
+ext.runtime?.onStartup?.addListener?.(() => setupContextMenus());
+
+ext.contextMenus?.onClicked?.addListener?.((info, tab) => {
+  if (!tab?.id) return;
+  if (info.menuItemId === "kcr-read-selection") {
+    ext.tabs.sendMessage(tab.id, { type: MSG.START_SELECTION }).catch(() => {});
+  } else if (info.menuItemId === "kcr-read-page") {
+    ext.tabs.sendMessage(tab.id, { type: MSG.START_READING }).catch(() => {});
+  } else if (info.menuItemId === "kcr-open-reader") {
+    ext.tabs.sendMessage(tab.id, { type: MSG.EXTRACT_FOR_READER }).catch(() => {});
+  }
+});
+
+ext.commands?.onCommand?.addListener?.(async (command) => {
+  try {
+    const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return;
+    if (command === "read-page") {
+      await ext.tabs.sendMessage(tab.id, { type: MSG.TOGGLE_OR_START }).catch(() => {});
+    } else if (command === "open-reader") {
+      await ext.tabs.sendMessage(tab.id, { type: MSG.EXTRACT_FOR_READER }).catch(() => {});
+    }
+  } catch {}
+});

@@ -23,6 +23,7 @@ export const MSG = {
   PAUSE: "kcr:pause",
   RESUME: "kcr:resume",
   TOGGLE: "kcr:toggle",
+  TOGGLE_OR_START: "kcr:toggleOrStart",
   STOP: "kcr:stop",
   NEXT: "kcr:next",
   PREV: "kcr:prev",

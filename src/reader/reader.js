@@ -350,6 +350,39 @@ fontInc.addEventListener("click", async () => {
 });
 optionsBtn.addEventListener("click", () => ext.runtime.openOptionsPage());
 
+// Desktop keyboard shortcuts inside Distraction-Free Reader Tab
+document.addEventListener("keydown", async (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = e.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!player.getState().active) startAtBatch(Number(articleDoc?.startBatchIdx) || 0);
+    else player.toggle();
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    if (player.getState().active) player.next();
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    if (player.getState().active) player.prev();
+  } else if (e.key === "]" || e.key === "[") {
+    e.preventDefault();
+    const cur = player.speed || settings?.speed || 1.0;
+    let idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.02);
+    if (idx === -1) idx = SPEED_STEPS.findIndex((s) => s > cur);
+    if (idx === -1) idx = SPEED_STEPS.length - 1;
+    const next = SPEED_STEPS[Math.max(0, Math.min(SPEED_STEPS.length - 1, idx + (e.key === "]" ? 1 : -1)))];
+    settings = await saveSettings({ speed: next });
+    player.setSpeed(next);
+    renderTransport(player.getState());
+  } else if (e.key === "Escape") {
+    if (player.getState().active) {
+      e.preventDefault();
+      player.stop();
+    }
+  }
+});
+
 boot().catch((err) => {
   emptyState.hidden = false;
   emptyMsg.textContent = err?.message || "Failed to load article.";
