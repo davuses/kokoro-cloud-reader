@@ -217,10 +217,10 @@ export function buildAdaptiveBatches(
   blocks,
   {
     adaptive = true,
-    firstMax = 220,
-    rampMax = 240,
-    targetMax = 480,
-    hardMax = 580,
+    firstMax = 100,
+    rampMax = 140,
+    targetMax = 260,
+    hardMax = 300,
     skipCitations = true,
   } = {},
 ) {
@@ -332,10 +332,10 @@ export function buildAdaptiveBatches(
       flush();
       continue;
     }
-    // Ramp Batch 1 at a medium size (~240 chars) so it finishes synthesizing while short Batch 0 plays,
-    // then ramp Batches 2..N to full ~350-480 char passages for maximum prosody & screen-off continuity.
+    // Ramp Batch 1 at a compact size (~140 chars) so it finishes while short Batch 0 plays,
+    // then Batches 2..N target ~260 chars (1:1 with a single Kokoro inference call — zero server double-splitting).
     const batchTarget = batches.length === 1 ? Math.min(rampMax, targetMax) : targetMax;
-    const batchHard = batches.length === 1 ? Math.min(rampMax + 80, hardMax) : hardMax;
+    const batchHard = batches.length === 1 ? Math.min(rampMax + 60, hardMax) : hardMax;
     const projected = curLen + (curGroup.length ? 1 : 0) + s.text.length;
     if (curGroup.length > 0 && projected > batchTarget) {
       // Allow slight overflow up to batchHard ONLY if the current batch is still small

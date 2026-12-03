@@ -101,7 +101,7 @@ export function createPresetProfile(providerType, overrides = {}) {
     voice: "af_heart",
     blendVoice: "",
     blendRatio: 0.5,
-    format: "mp3",
+    format: "opus",
     useTimestamps: true,
     useApiSpeed: false,
     timeoutMs: 35000,

@@ -33,9 +33,9 @@
           }
         },
         {
-          "version": "1.0.4",
-          "update_link": "https://github.com/davuses/kokoro-cloud-reader/releases/download/v1.0.4/kokoro-cloud-reader-1.0.4-signed.xpi",
-          "update_hash": "sha256:eb5acc0e0e350a32b4077b26f1ba25a5a6efde9a2067199dc577f9b8923bc36e",
+          "version": "1.0.5",
+          "update_link": "https://github.com/davuses/kokoro-cloud-reader/releases/download/v1.0.5/kokoro-cloud-reader-1.0.5-signed.xpi",
+          "update_hash": "sha256:9b215ffca3840f0107cf7b911014efb5e9e569ac537bd86156d192986658dc58",
           "applications": {
             "gecko": {
               "strict_min_version": "140.0"

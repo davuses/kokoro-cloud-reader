@@ -214,7 +214,7 @@ function transcodeAudio(wavBuffer, format) {
   }
   const args =
     fmt === "opus"
-      ? ["-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1"]
+      ? ["-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "48k", "-vbr", "on", "-application", "voip", "-f", "ogg", "pipe:1"]
       : ["-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"];
   const mimeType = fmt === "opus" ? "audio/ogg" : "audio/mpeg";
   return new Promise((resolve) => {
@@ -244,7 +244,7 @@ async function synthesizeText({ text, voiceSpec, speed = 1.0, format = "mp3" }) 
   return enqueueSynthesis(async () => {
     const t0 = performance.now();
     const { voice, blendVoice, blendRatio } = parseVoiceSpec(voiceSpec);
-    const subChunks = chunkText(text, 280);
+    const subChunks = chunkText(text, 320);
     const parts = [];
     const timestamps = [];
     const gapSamples = Math.round(SAMPLE_RATE * 0.16);

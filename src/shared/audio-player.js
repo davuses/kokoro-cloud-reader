@@ -567,17 +567,31 @@ export class RemoteAudioPlayer {
 
     const item = this._ensurePrefetch(idx, epoch);
     let ready = item.ready || null;
+    let earlyPrefetchTimer = null;
     if (!ready) {
       this.status = "loading";
       this.onWordCue({ batchIdx: idx, cue: null, batch: this.session.batches[idx] });
       this._startWakeTimer(epoch);
       this._emit();
+      // Stagger Batch N+1 prefetch by 350ms so Batch N enters the server first while
+      // Batch N+1 warms/synthesizes in parallel (eliminates post-headline pauses).
+      if (idx + 1 < this.session.batches.length && !this.prefetch.get(idx + 1)?.ready) {
+        earlyPrefetchTimer = setTimeout(() => {
+          earlyPrefetchTimer = null;
+          if (epoch === this.epoch && this.session && (this.status === "loading" || this.status === "waking" || this.status === "playing")) {
+            this._ensurePrefetch(idx + 1, epoch);
+          }
+        }, 350);
+      }
       try {
         ready = await item.promise;
       } catch (err) {
+        if (earlyPrefetchTimer) clearTimeout(earlyPrefetchTimer);
         if (epoch !== this.epoch) return;
         this._failPlayback(err, false);
         return;
+      } finally {
+        if (earlyPrefetchTimer) clearTimeout(earlyPrefetchTimer);
       }
     }
     if (!ready || epoch !== this.epoch) return;

@@ -64,11 +64,11 @@ test("buildAdaptiveBatches keeps Batch 0 short for fast TTFA and groups later se
   assert.equal(batches[0].kind, "heading");
   assert.equal(batches[0].rawText, "Cloud Audio Architecture");
 
-  // Middle prose sentences across paragraphs 1 & 2 get grouped into compact ~350-500 char batches
+  // Middle prose sentences across paragraphs 1 & 2 get grouped into compact ~260-300 char batches
   const proseBatches = batches.filter((b) => b.kind === "paragraph" && b.index > 0 && b.index < batches.length - 1);
   assert.ok(proseBatches.length >= 1);
   assert.ok(proseBatches.some((b) => b.segments.length >= 2), "Expected multi-sentence grouping");
-  assert.ok(proseBatches.every((b) => b.charCount <= 590), "Batch exceeded hard cap");
+  assert.ok(proseBatches.every((b) => b.charCount <= 315), "Batch exceeded hard cap");
 
   // Second heading stands alone (never merged into adjacent prose)
   const heading2 = batches.find((b) => b.rawText === "Cost Guardrails");
