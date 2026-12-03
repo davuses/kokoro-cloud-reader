@@ -12,6 +12,36 @@ import { computeInterBatchPauseMs } from "./chunker.js";
 const WAKE_HINT_MS = 2500;
 
 /**
+ * Generate a tiny 10-second silent 8 kHz 8-bit PCM WAV Blob URL (~80 KB).
+ * Looping this silently while playback is active keeps Firefox for Android's
+ * foreground MediaSession & AudioFocus alive across batch swaps and cellular fetches
+ * when the screen is off.
+ */
+function createSilentWavBlobUrl(durationSec = 10, sampleRate = 8000) {
+  const numSamples = durationSec * sampleRate;
+  const buf = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buf);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + numSamples, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // AudioFormat = PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // ByteRate = sampleRate * 1 * 1
+  view.setUint16(32, 1, true); // BlockAlign
+  view.setUint16(34, 8, true); // 8-bit unsigned PCM
+  writeStr(36, "data");
+  view.setUint32(40, numSamples, true);
+  new Uint8Array(buf, 44).fill(0x80); // 0x80 = exact digital silence in 8-bit unsigned PCM
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
+/**
  * Hidden moz-extension:// iframe playback sink used ONLY when a host webpage's strict
  * Content-Security-Policy (media-src) blocks blob: URLs on in-page <audio>.
  */
@@ -135,6 +165,8 @@ export class RemoteAudioPlayer {
     this.frameSink = null;
     this.usingFrameSink = false;
     this.currentBlobUrl = null;
+    this.keepAliveAudio = null;
+    this.keepAliveUrl = null;
 
     this.session = null; // { batches, title, siteName, totalChars, profile, settings }
     this.epoch = 0;
@@ -476,9 +508,36 @@ export class RemoteAudioPlayer {
     );
   }
 
+  _startKeepAlive() {
+    if (typeof Audio === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) return;
+    try {
+      if (!this.keepAliveUrl) {
+        this.keepAliveUrl = createSilentWavBlobUrl(10, 8000);
+      }
+      if (!this.keepAliveAudio) {
+        this.keepAliveAudio = new Audio();
+        this.keepAliveAudio.loop = true;
+        this.keepAliveAudio.preload = "auto";
+        this.keepAliveAudio.src = this.keepAliveUrl;
+      }
+      if (this.keepAliveAudio.paused) {
+        this.keepAliveAudio.play().catch(() => {});
+      }
+    } catch {}
+  }
+
+  _stopKeepAlive() {
+    try {
+      if (this.keepAliveAudio && !this.keepAliveAudio.paused) {
+        this.keepAliveAudio.pause();
+      }
+    } catch {}
+  }
+
   _failPlayback(errorObj, cspBlocked = false) {
     this._clearWakeTimer();
     this._stopRaf();
+    this._stopKeepAlive();
     this.status = "error";
     this.error = errorObj;
     this.cspBlocked = cspBlocked;
@@ -491,6 +550,7 @@ export class RemoteAudioPlayer {
     if (idx < 0 || idx >= this.session.batches.length) {
       this._clearWakeTimer();
       this._stopRaf();
+      this._stopKeepAlive();
       this.status = "done";
       this.activeCues = null;
       this.onWordCue({ batchIdx: this.batchIdx, cue: null, batch: null });
@@ -506,20 +566,19 @@ export class RemoteAudioPlayer {
     this.lastCueIdx = -1;
 
     const item = this._ensurePrefetch(idx, epoch);
-    if (!item.ready) {
+    let ready = item.ready || null;
+    if (!ready) {
       this.status = "loading";
       this.onWordCue({ batchIdx: idx, cue: null, batch: this.session.batches[idx] });
       this._startWakeTimer(epoch);
       this._emit();
-    }
-
-    let ready;
-    try {
-      ready = await item.promise;
-    } catch (err) {
-      if (epoch !== this.epoch) return;
-      this._failPlayback(err, false);
-      return;
+      try {
+        ready = await item.promise;
+      } catch (err) {
+        if (epoch !== this.epoch) return;
+        this._failPlayback(err, false);
+        return;
+      }
     }
     if (!ready || epoch !== this.epoch) return;
 
@@ -540,12 +599,15 @@ export class RemoteAudioPlayer {
       return;
     }
 
-    // Reuse the exact same <audio> element synchronously to keep Android AudioFocus & MediaSession intact!
+    // Reuse the exact same <audio> element synchronously (no await before .play() when prefetched!)
+    // so Firefox Android / GeckoView keeps AudioFocus & MediaSession intact with the screen off.
     this.audio.src = ready.blobUrl;
     this.audio.playbackRate = effectiveRate;
     this.audio.volume = this.volume;
     try {
-      await this.audio.play();
+      const playPromise = this.audio.play();
+      this._updateMediaSessionState("playing");
+      await playPromise;
       if (epoch !== this.epoch) return;
       this.status = "playing";
       this._updateMediaSessionState("playing");
@@ -573,6 +635,7 @@ export class RemoteAudioPlayer {
     const curBatch = this.session.batches[this.batchIdx];
     const nextIdx = this.batchIdx + 1;
     if (nextIdx >= this.session.batches.length) {
+      this._stopKeepAlive();
       this.status = "done";
       this.activeCues = null;
       this.onWordCue({ batchIdx: this.batchIdx, cue: null, batch: null });
@@ -608,6 +671,7 @@ export class RemoteAudioPlayer {
     this.volume = Number(settings?.volume ?? 1.0);
     this.batchIdx = Math.max(0, Math.min(batches.length - 1, startIdx));
     this._setupMediaSession();
+    this._startKeepAlive();
     await this._playBatch(this.batchIdx, epoch);
   }
 
@@ -617,6 +681,7 @@ export class RemoteAudioPlayer {
     this._clearWakeTimer();
     this._clearPauseTimer(false);
     this._stopRaf();
+    this._stopKeepAlive();
     if (wasLoading) {
       // Cancel any wedged in-flight wait so Resume triggers a clean fresh request
       this.epoch++;
@@ -639,10 +704,12 @@ export class RemoteAudioPlayer {
   async resume() {
     if (!this.session) return;
     if (this.status === "error" || this.status === "done") {
+      this._startKeepAlive();
       await this._playBatch(this.status === "done" ? 0 : this.batchIdx, this.epoch);
       return;
     }
     if (this.status !== "paused") return;
+    this._startKeepAlive();
     if (this.pausedWhileLoading) {
       this.pausedWhileLoading = false;
       await this._playBatch(this.batchIdx, this.epoch);
@@ -753,6 +820,7 @@ export class RemoteAudioPlayer {
     this._clearWakeTimer();
     this._clearPauseTimer();
     this._stopRaf();
+    this._stopKeepAlive();
     if (this.usingFrameSink) {
       this.frameSink?.stop();
     } else {
@@ -775,6 +843,15 @@ export class RemoteAudioPlayer {
 
   destroy() {
     this.stop(false);
+    if (this.keepAliveAudio) {
+      this.keepAliveAudio.removeAttribute("src");
+      this.keepAliveAudio.load();
+      this.keepAliveAudio = null;
+    }
+    if (this.keepAliveUrl) {
+      URL.revokeObjectURL(this.keepAliveUrl);
+      this.keepAliveUrl = null;
+    }
     this.frameSink?.destroy();
     this.frameSink = null;
   }
