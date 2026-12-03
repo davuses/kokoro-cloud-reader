@@ -6,6 +6,7 @@ import {
   buildSpeechMapping,
   toSpeechText,
   buildAdaptiveBatches,
+  computeInterBatchPauseMs,
 } from "../src/shared/chunker.js";
 import {
   DEFAULT_SETTINGS,
@@ -108,4 +109,19 @@ test("settings helpers: Kokoro voice blending, cost estimator, and redacted JSON
   // Importing redacted template over existing settings must preserve existing API key!
   const imported = parseConfigJson(redactedJson, withSecret);
   assert.equal(imported.profiles.find((p) => p.id === "openai-tts").apiKey, "sk-secret-123");
+});
+
+test("computeInterBatchPauseMs differentiates heading, paragraph, and same-paragraph beats and scales with speed", () => {
+  const heading = { kind: "heading", blockIdx: 0, lastBlockIdx: 0, endsBlock: true };
+  const p1a = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: false };
+  const p1b = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: true };
+  const p2 = { kind: "paragraph", blockIdx: 2, lastBlockIdx: 2, endsBlock: true };
+
+  assert.equal(computeInterBatchPauseMs(heading, p1a, 1.0), 360);
+  assert.equal(computeInterBatchPauseMs(p1a, p1b, 1.0), 120);
+  assert.equal(computeInterBatchPauseMs(p1b, p2, 1.0), 240);
+  assert.equal(computeInterBatchPauseMs(p2, heading, 1.0), 360);
+  // Faster playback gently tightens pauses without dropping to zero
+  assert.ok(computeInterBatchPauseMs(p1b, p2, 1.5) < 240);
+  assert.ok(computeInterBatchPauseMs(p1b, p2, 1.5) >= 180);
 });

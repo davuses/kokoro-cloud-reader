@@ -302,6 +302,8 @@ export function buildAdaptiveBatches(
         speechToRaw,
         charCount: speechText.length,
         blockIdx: curGroup[0].blockIdx,
+        lastBlockIdx: curGroup[curGroup.length - 1].blockIdx,
+        endsBlock: Boolean(curGroup[curGroup.length - 1].isBlockEnd),
         kind: curGroup[0].kind,
       });
     }
@@ -356,4 +358,26 @@ export function buildAdaptiveBatches(
 
   const totalChars = batches.reduce((acc, b) => acc + b.charCount, 0);
   return { sentences, batches, totalChars };
+}
+
+/**
+ * Compute extra inter-batch silence (ms) layered on top of natural audio lead/tail pads (~150 ms at 1.0x):
+ *  - After/before a heading: ~360 ms extra (~510 ms total)
+ *  - Across a paragraph/block boundary: ~240 ms extra (~390 ms total)
+ *  - Within the same paragraph: ~120 ms extra (~270 ms total)
+ * Mildly scaled by 1/sqrt(speed) so faster playback stays crisp without feeling clipped.
+ */
+export function computeInterBatchPauseMs(curBatch, nextBatch, speed = 1.0) {
+  if (!curBatch || !nextBatch) return 0;
+  let baseMs = 120;
+  if (curBatch.kind === "heading" || nextBatch.kind === "heading") {
+    baseMs = 360;
+  } else {
+    const curLastBlock = curBatch.lastBlockIdx ?? curBatch.blockIdx;
+    if (curBatch.endsBlock || (curLastBlock != null && nextBatch.blockIdx != null && curLastBlock !== nextBatch.blockIdx)) {
+      baseMs = 240;
+    }
+  }
+  const safeSpeed = Math.max(0.5, Math.min(2.5, Number(speed) || 1.0));
+  return Math.round(baseMs / Math.sqrt(safeSpeed));
 }

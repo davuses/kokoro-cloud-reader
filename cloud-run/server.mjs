@@ -247,7 +247,7 @@ async function synthesizeText({ text, voiceSpec, speed = 1.0, format = "mp3" }) 
     const subChunks = chunkText(text, 280);
     const parts = [];
     const timestamps = [];
-    const gapSamples = Math.round(SAMPLE_RATE * 0.10);
+    const gapSamples = Math.round(SAMPLE_RATE * 0.16);
     const gapArr = new Float32Array(gapSamples);
     let timeOffsetSec = 0;
 

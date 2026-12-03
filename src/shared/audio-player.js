@@ -7,6 +7,7 @@
 //  - Automatic Tier-2 moz-extension:// player-frame fallback if a webpage's media-src CSP blocks blob: audio
 import { ext, MSG } from "./protocol.js";
 import { alignTimestampsToBatch, findCueAtTime } from "../providers/timestamps.js";
+import { computeInterBatchPauseMs } from "./chunker.js";
 
 const WAKE_HINT_MS = 2500;
 
@@ -143,6 +144,8 @@ export class RemoteAudioPlayer {
     this.cspBlocked = false;
     this.wakingSec = 0;
     this.wakeTimer = null;
+    this.pauseTimer = null;
+    this.pendingNextBatchIdx = null;
     this.speed = 1.0;
     this.volume = 1.0;
 
@@ -500,9 +503,19 @@ export class RemoteAudioPlayer {
     }
   }
 
+  _clearPauseTimer(clearPending = true) {
+    if (this.pauseTimer) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+    if (clearPending) this.pendingNextBatchIdx = null;
+  }
+
   _onBatchEnded() {
     if (!this.session || this.status !== "playing") return;
     this._stopRaf();
+    this._clearPauseTimer();
+    const curBatch = this.session.batches[this.batchIdx];
     const nextIdx = this.batchIdx + 1;
     if (nextIdx >= this.session.batches.length) {
       this.status = "done";
@@ -512,7 +525,23 @@ export class RemoteAudioPlayer {
       this._emit();
       return;
     }
-    this._playBatch(nextIdx, this.epoch);
+    const nextBatch = this.session.batches[nextIdx];
+    const pauseMs =
+      typeof document !== "undefined" && document.hidden
+        ? 0
+        : computeInterBatchPauseMs(curBatch, nextBatch, this.speed);
+    if (pauseMs > 0) {
+      const epoch = this.epoch;
+      this.pendingNextBatchIdx = nextIdx;
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = null;
+        this.pendingNextBatchIdx = null;
+        if (epoch !== this.epoch || !this.session || this.status !== "playing") return;
+        this._playBatch(nextIdx, epoch);
+      }, pauseMs);
+    } else {
+      this._playBatch(nextIdx, this.epoch);
+    }
   }
 
   async start({ batches, title, siteName, totalChars, profile, settings, startIdx = 0 }) {
@@ -530,6 +559,7 @@ export class RemoteAudioPlayer {
   pause() {
     if (!this.session || (this.status !== "playing" && this.status !== "loading" && this.status !== "waking")) return;
     this._clearWakeTimer();
+    this._clearPauseTimer(false);
     this._stopRaf();
     if (this.usingFrameSink) this.frameSink?.pause();
     else this.audio.pause();
@@ -545,6 +575,12 @@ export class RemoteAudioPlayer {
       return;
     }
     if (this.status !== "paused") return;
+    if (this.pendingNextBatchIdx != null) {
+      const nextIdx = this.pendingNextBatchIdx;
+      this.pendingNextBatchIdx = null;
+      await this._playBatch(nextIdx, this.epoch);
+      return;
+    }
     if (this.usingFrameSink) {
       this.frameSink?.resume();
       this.status = "playing";
@@ -576,6 +612,7 @@ export class RemoteAudioPlayer {
     if (!this.session) return;
     const clamped = Math.max(0, Math.min(this.session.batches.length - 1, idx));
     this.epoch++;
+    this._clearPauseTimer();
     if (this.usingFrameSink) this.frameSink?.stop();
     else this.audio.pause();
     this._playBatch(clamped, this.epoch);
@@ -625,6 +662,7 @@ export class RemoteAudioPlayer {
   async switchProfile(newProfile, { autoPlay = true } = {}) {
     if (!this.session || !newProfile) return;
     this.epoch++;
+    this._clearPauseTimer();
     this._revokeAllPrefetch();
     this.session.profile = newProfile;
     this.error = null;
@@ -638,6 +676,7 @@ export class RemoteAudioPlayer {
   stop(emit = true) {
     this.epoch++;
     this._clearWakeTimer();
+    this._clearPauseTimer();
     this._stopRaf();
     if (this.usingFrameSink) {
       this.frameSink?.stop();
