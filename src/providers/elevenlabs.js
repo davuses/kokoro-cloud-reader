@@ -43,7 +43,7 @@ export async function synthesizeElevenLabs(
     bodyObj.voice_settings = { speed: Math.max(0.7, Math.min(1.2, Number(speed))) };
   }
 
-  const res = await fetchWithTimeoutAndRetry(
+  const bodyResult = await fetchWithTimeoutAndRetry(
     url,
     {
       method: "POST",
@@ -57,11 +57,12 @@ export async function synthesizeElevenLabs(
       signal,
       maxRetries: 1,
       retryDelayMs,
+      readResponse: (res) => (useTs ? res.json() : res.arrayBuffer()),
     },
   );
 
   if (useTs) {
-    const json = await res.json();
+    const json = bodyResult;
     const audioBytes = base64ToArrayBuffer(json?.audio_base64 || "");
     if (!audioBytes.byteLength) {
       throw new TtsError("ElevenLabs returned empty audio_base64 payload", {
@@ -78,7 +79,7 @@ export async function synthesizeElevenLabs(
     };
   }
 
-  const audioBytes = await res.arrayBuffer();
+  const audioBytes = bodyResult;
   if (!audioBytes.byteLength) {
     throw new TtsError("ElevenLabs returned empty audio", { code: ERR_CODE.SERVER, profileId: profile.id });
   }

@@ -21,6 +21,16 @@
               "strict_min_version": "140.0"
             }
           }
+        },
+        {
+          "version": "1.0.3",
+          "update_link": "https://github.com/davuses/kokoro-cloud-reader/releases/download/v1.0.3/kokoro-cloud-reader-1.0.3-signed.xpi",
+          "update_hash": "sha256:e84b0d66c16761e34edac431d166ffaab80d01ef0373afbd69b8e8814dc054f7",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "140.0"
+            }
+          }
         }
       ]
     }

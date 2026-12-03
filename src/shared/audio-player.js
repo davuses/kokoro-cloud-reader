@@ -146,6 +146,7 @@ export class RemoteAudioPlayer {
     this.wakeTimer = null;
     this.pauseTimer = null;
     this.pendingNextBatchIdx = null;
+    this.pausedWhileLoading = false;
     this.speed = 1.0;
     this.volume = 1.0;
 
@@ -288,57 +289,110 @@ export class RemoteAudioPlayer {
     } catch {}
   }
 
-  /** Request synthesis for `idx` via background proxy (with IndexedDB cache). */
+  /** Send MSG.SYNTHESIZE with a hard client-side watchdog (protects against Firefox MV3 Event Page kills/dropped replies). */
+  _sendSynthesizeWithWatchdog(payload, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject({
+          message: `Server response timed out after ${Math.round(timeoutMs / 1000)}s`,
+          code: "ERR_TIMEOUT",
+          retryable: true,
+        });
+      }, timeoutMs);
+
+      Promise.resolve(ext.runtime.sendMessage(payload))
+        .then((res) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(res);
+        })
+        .catch((err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject({
+            message: err?.message || "Extension background connection lost",
+            code: "ERR_NETWORK",
+            retryable: true,
+          });
+        });
+    });
+  }
+
+  /** Request synthesis for `idx` via background proxy (with IndexedDB cache & zombie-promise recovery). */
   _ensurePrefetch(idx, epoch) {
     if (!this.session || idx < 0 || idx >= this.session.batches.length) return null;
+    const profile = this.session.profile;
+    const watchdogMs = Math.min(Math.max(Number(profile?.timeoutMs) || 30000, 15000) + 5000, 40000);
     const existing = this.prefetch.get(idx);
-    if (existing && !existing.error) return existing;
-    if (existing?.error) {
+    const isStalePending = existing && !existing.ready && !existing.error && Date.now() - (existing.startedAt || 0) > watchdogMs;
+    if (existing && !existing.error && !isStalePending) return existing;
+    if (existing) {
       if (existing.blobUrl) URL.revokeObjectURL(existing.blobUrl);
       this.prefetch.delete(idx);
     }
 
     const batch = this.session.batches[idx];
-    const profile = this.session.profile;
     const settings = this.session.settings;
-    const item = { promise: null, ready: null, blobUrl: null, error: null };
+    const item = { promise: null, ready: null, blobUrl: null, error: null, startedAt: Date.now() };
+    const basePayload = {
+      type: MSG.SYNTHESIZE,
+      profileId: profile.id,
+      text: batch.speechText,
+      speed: profile.useApiSpeed ? this.speed : 1.0,
+      wantTimestamps: Boolean(settings.wordHighlight),
+    };
 
-    item.promise = ext.runtime
-      .sendMessage({
-        type: MSG.SYNTHESIZE,
-        profileId: profile.id,
-        text: batch.speechText,
-        speed: profile.useApiSpeed ? this.speed : 1.0,
-        wantTimestamps: Boolean(settings.wordHighlight),
-      })
-      .then((res) => {
+    const runFetch = async () => {
+      let res;
+      try {
+        res = await this._sendSynthesizeWithWatchdog(basePayload, watchdogMs);
+      } catch (firstErr) {
+        // Auto-recover once if Firefox MV3 suspended/restarted the background Event Page mid-request
         if (epoch !== this.epoch) return null;
-        if (!res || !res.ok) {
-          const err = res?.error || { message: "Synthesis failed", code: "ERR_NETWORK" };
-          item.error = err;
-          throw err;
+        if (firstErr?.retryable) {
+          res = await this._sendSynthesizeWithWatchdog({ ...basePayload, bypassInFlight: true }, watchdogMs);
+        } else {
+          throw firstErr;
         }
-        const bytes =
-          res.audioBytes instanceof ArrayBuffer
-            ? res.audioBytes
-            : res.audioBytes?.buffer
-              ? res.audioBytes.buffer.slice(res.audioBytes.byteOffset, res.audioBytes.byteOffset + res.audioBytes.byteLength)
-              : new ArrayBuffer(0);
-        const mimeType = res.mimeType || "audio/mpeg";
-        const blob = new Blob([bytes], { type: mimeType });
-        const blobUrl = URL.createObjectURL(blob);
-        const cues = alignTimestampsToBatch(res.timestamps, batch);
-        item.blobUrl = blobUrl;
-        item.ready = {
-          audioBytes: bytes,
-          mimeType,
-          blobUrl,
-          cues,
-          fromCache: Boolean(res.fromCache),
-          profileName: res.profileName || profile.name,
-        };
-        return item.ready;
-      });
+      }
+      if (epoch !== this.epoch) return null;
+      if (!res || !res.ok) {
+        const err = res?.error || { message: "Synthesis failed", code: "ERR_NETWORK" };
+        item.error = err;
+        throw err;
+      }
+      const bytes =
+        res.audioBytes instanceof ArrayBuffer
+          ? res.audioBytes
+          : res.audioBytes?.buffer
+            ? res.audioBytes.buffer.slice(res.audioBytes.byteOffset, res.audioBytes.byteOffset + res.audioBytes.byteLength)
+            : new ArrayBuffer(0);
+      const mimeType = res.mimeType || "audio/mpeg";
+      const blob = new Blob([bytes], { type: mimeType });
+      const blobUrl = URL.createObjectURL(blob);
+      const cues = alignTimestampsToBatch(res.timestamps, batch);
+      item.blobUrl = blobUrl;
+      item.ready = {
+        audioBytes: bytes,
+        mimeType,
+        blobUrl,
+        cues,
+        fromCache: Boolean(res.fromCache),
+        profileName: res.profileName || profile.name,
+      };
+      return item.ready;
+    };
+
+    item.promise = runFetch().catch((err) => {
+      item.error = err;
+      if (this.prefetch.get(idx) === item) this.prefetch.delete(idx);
+      throw err;
+    });
 
     // Prevent unhandled rejections on speculative lookahead fetches
     item.promise.catch(() => {});
@@ -454,6 +508,7 @@ export class RemoteAudioPlayer {
     const item = this._ensurePrefetch(idx, epoch);
     if (!item.ready) {
       this.status = "loading";
+      this.onWordCue({ batchIdx: idx, cue: null, batch: this.session.batches[idx] });
       this._startWakeTimer(epoch);
       this._emit();
     }
@@ -558,9 +613,22 @@ export class RemoteAudioPlayer {
 
   pause() {
     if (!this.session || (this.status !== "playing" && this.status !== "loading" && this.status !== "waking")) return;
+    const wasLoading = this.status === "loading" || this.status === "waking";
     this._clearWakeTimer();
     this._clearPauseTimer(false);
     this._stopRaf();
+    if (wasLoading) {
+      // Cancel any wedged in-flight wait so Resume triggers a clean fresh request
+      this.epoch++;
+      this.pausedWhileLoading = true;
+      const cur = this.prefetch.get(this.batchIdx);
+      if (cur && !cur.ready) {
+        if (cur.blobUrl) URL.revokeObjectURL(cur.blobUrl);
+        this.prefetch.delete(this.batchIdx);
+      }
+    } else {
+      this.pausedWhileLoading = false;
+    }
     if (this.usingFrameSink) this.frameSink?.pause();
     else this.audio.pause();
     this.status = "paused";
@@ -575,6 +643,11 @@ export class RemoteAudioPlayer {
       return;
     }
     if (this.status !== "paused") return;
+    if (this.pausedWhileLoading) {
+      this.pausedWhileLoading = false;
+      await this._playBatch(this.batchIdx, this.epoch);
+      return;
+    }
     if (this.pendingNextBatchIdx != null) {
       const nextIdx = this.pendingNextBatchIdx;
       this.pendingNextBatchIdx = null;
@@ -663,6 +736,8 @@ export class RemoteAudioPlayer {
     if (!this.session || !newProfile) return;
     this.epoch++;
     this._clearPauseTimer();
+    this.pendingNextBatchIdx = null;
+    this.pausedWhileLoading = false;
     this._revokeAllPrefetch();
     this.session.profile = newProfile;
     this.error = null;
@@ -685,6 +760,8 @@ export class RemoteAudioPlayer {
       this.audio.removeAttribute("src");
       this.audio.load();
     }
+    this.pendingNextBatchIdx = null;
+    this.pausedWhileLoading = false;
     this._revokeAllPrefetch();
     this.session = null;
     this.status = "idle";

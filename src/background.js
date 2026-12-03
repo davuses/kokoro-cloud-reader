@@ -71,9 +71,29 @@ async function handleSynthesize(msg) {
       }
     }
 
-    let reqPromise = inFlight.get(key);
-    if (!reqPromise) {
-      reqPromise = synthesizeWithProvider(profile, { text, speed, wantTimestamps })
+    const profileTimeoutMs = Number(profile.timeoutMs) || 35000;
+    const hardDeadlineMs = Math.max(profileTimeoutMs + 10000, 30000);
+    const existing = !msg.bypassInFlight ? inFlight.get(key) : null;
+    const isFresh = existing && Date.now() - existing.startedAt < hardDeadlineMs;
+    let entry = isFresh ? existing : null;
+    if (!entry) {
+      const ac = new AbortController();
+      let deadlineTimer;
+      const promise = Promise.race([
+        synthesizeWithProvider(profile, { text, speed, wantTimestamps, signal: ac.signal }),
+        new Promise((_, reject) => {
+          deadlineTimer = setTimeout(() => {
+            ac.abort();
+            reject(
+              new TtsError(`Request timed out after ${Math.round(hardDeadlineMs / 1000)}s`, {
+                code: ERR_CODE.TIMEOUT,
+                retryable: false,
+                profileId: profile.id,
+              }),
+            );
+          }, hardDeadlineMs);
+        }),
+      ])
         .then((res) => {
           if (settings.cacheEnabled && res.audioBytes?.byteLength > 0) {
             cache.set(key, {
@@ -85,11 +105,13 @@ async function handleSynthesize(msg) {
           return res;
         })
         .finally(() => {
-          inFlight.delete(key);
+          clearTimeout(deadlineTimer);
+          if (inFlight.get(key) === entry) inFlight.delete(key);
         });
-      inFlight.set(key, reqPromise);
+      entry = { promise, startedAt: Date.now() };
+      inFlight.set(key, entry);
     }
-    const res = await reqPromise;
+    const res = await entry.promise;
     return {
       ok: true,
       audioBytes: res.audioBytes.slice(0),

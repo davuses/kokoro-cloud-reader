@@ -73,23 +73,51 @@ export function createIndexedDbStore() {
           store.createIndex("lastUsedAt", "lastUsedAt", { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {}
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error);
+      };
+      req.onblocked = () => {
+        dbPromise = null;
+        reject(new Error("IndexedDB open blocked"));
+      };
     });
     return dbPromise;
   }
 
-  function tx(mode, fn) {
-    return openDb().then(
-      (db) =>
-        new Promise((resolve, reject) => {
-          const transaction = db.transaction(STORE_NAME, mode);
-          const store = transaction.objectStore(STORE_NAME);
-          const req = fn(store);
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => reject(req.error);
-        }),
-    );
+  function tx(mode, fn, timeoutMs = 2500) {
+    return Promise.race([
+      openDb().then(
+        (db) =>
+          new Promise((resolve, reject) => {
+            try {
+              const transaction = db.transaction(STORE_NAME, mode);
+              const store = transaction.objectStore(STORE_NAME);
+              const req = fn(store);
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+              transaction.onabort = () => reject(transaction.error || new Error("IDB transaction aborted"));
+            } catch (err) {
+              dbPromise = null;
+              reject(err);
+            }
+          }),
+      ),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("IDB timeout")), timeoutMs)),
+    ]);
   }
 
   return {

@@ -75,7 +75,7 @@ export function classifyHttpError(status, detail, profileId) {
 export async function fetchWithTimeoutAndRetry(
   url,
   init,
-  { timeoutMs = 20000, profileId = "", fetchImpl = globalThis.fetch, signal = null, maxRetries = 1, retryDelayMs = 1500 } = {},
+  { timeoutMs = 20000, profileId = "", fetchImpl = globalThis.fetch, signal = null, maxRetries = 1, retryDelayMs = 1500, readResponse = null } = {},
 ) {
   let lastErr = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -95,11 +95,20 @@ export async function fetchWithTimeoutAndRetry(
 
     try {
       const res = await fetchImpl(url, { ...init, signal: ac.signal });
+      if (res.ok) {
+        if (readResponse) {
+          const parsed = await readResponse(res);
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onOuterAbort);
+          return parsed;
+        }
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onOuterAbort);
+        return res;
+      }
+      const detail = await parseErrorDetail(res);
       clearTimeout(timer);
       signal?.removeEventListener("abort", onOuterAbort);
-
-      if (res.ok) return res;
-      const detail = await parseErrorDetail(res);
       const err = classifyHttpError(res.status, detail, profileId);
       if (!err.retryable || attempt >= maxRetries) throw err;
       lastErr = err;
@@ -173,33 +182,43 @@ export async function synthesizeOpenAiCompat(
       stream: false,
     });
     try {
-      const res = await fetchWithTimeoutAndRetry(
+      const parsed = await fetchWithTimeoutAndRetry(
         captionedUrl,
         { method: "POST", headers, body },
-        { timeoutMs, profileId: profile.id, fetchImpl, signal, maxRetries: 1, retryDelayMs },
+        {
+          timeoutMs,
+          profileId: profile.id,
+          fetchImpl,
+          signal,
+          maxRetries: 1,
+          retryDelayMs,
+          readResponse: async (res) => {
+            const contentType = (res.headers.get("content-type") || "").toLowerCase();
+            if (contentType.includes("application/json")) {
+              const json = await res.json();
+              const audioB64 = json?.audio || json?.audio_base64 || "";
+              const audioBytes = base64ToArrayBuffer(audioB64);
+              if (audioBytes.byteLength > 0) {
+                return {
+                  audioBytes,
+                  mimeType: detectAudioMime(audioBytes, json?.audio_format || format),
+                  timestamps: normalizeKokoroTimestamps(json?.timestamps),
+                  endpointUsed: "/dev/captioned_speech",
+                };
+              }
+              return null;
+            }
+            const audioBytes = await res.arrayBuffer();
+            return {
+              audioBytes,
+              mimeType: detectAudioMime(audioBytes, format),
+              timestamps: null,
+              endpointUsed: "/dev/captioned_speech",
+            };
+          },
+        },
       );
-      const contentType = (res.headers.get("content-type") || "").toLowerCase();
-      if (contentType.includes("application/json")) {
-        const json = await res.json();
-        const audioB64 = json?.audio || json?.audio_base64 || "";
-        const audioBytes = base64ToArrayBuffer(audioB64);
-        if (audioBytes.byteLength > 0) {
-          return {
-            audioBytes,
-            mimeType: detectAudioMime(audioBytes, json?.audio_format || format),
-            timestamps: normalizeKokoroTimestamps(json?.timestamps),
-            endpointUsed: "/dev/captioned_speech",
-          };
-        }
-      } else {
-        const audioBytes = await res.arrayBuffer();
-        return {
-          audioBytes,
-          mimeType: detectAudioMime(audioBytes, format),
-          timestamps: null,
-          endpointUsed: "/dev/captioned_speech",
-        };
-      }
+      if (parsed) return parsed;
     } catch (e) {
       // Only fall back to /v1/audio/speech on 404/405 (endpoint not implemented); propagate auth/timeout/5xx!
       if (e instanceof TtsError && (e.status === 404 || e.status === 405)) {
@@ -219,12 +238,19 @@ export async function synthesizeOpenAiCompat(
     response_format: format,
     speed: apiSpeed,
   };
-  const res = await fetchWithTimeoutAndRetry(
+  const audioBytes = await fetchWithTimeoutAndRetry(
     speechUrl,
     { method: "POST", headers, body: JSON.stringify(payload) },
-    { timeoutMs, profileId: profile.id, fetchImpl, signal, maxRetries: 1, retryDelayMs },
+    {
+      timeoutMs,
+      profileId: profile.id,
+      fetchImpl,
+      signal,
+      maxRetries: 1,
+      retryDelayMs,
+      readResponse: (res) => res.arrayBuffer(),
+    },
   );
-  const audioBytes = await res.arrayBuffer();
   if (!audioBytes.byteLength) {
     throw new TtsError("TTS server returned empty audio", { code: ERR_CODE.SERVER, profileId: profile.id });
   }
