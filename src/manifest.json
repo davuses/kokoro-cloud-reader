@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "Kokoro Cloud Reader",
   "short_name": "Kokoro Cloud",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Read web articles aloud on Firefox for Android & Desktop via remote TTS APIs (GCP Kokoro-FastAPI, OpenAI, ElevenLabs) with word highlighting, lock-screen controls, and a distraction-free Reader Tab.",
   "browser_specific_settings": {
     "gecko": {
       "id": "kokoro-cloud-reader@sakana.local",
       "strict_min_version": "140.0",
+      "update_url": "https://davuses.github.io/kokoro-cloud-reader/updates.json",
       "data_collection_permissions": {
         "required": ["none"]
       }
