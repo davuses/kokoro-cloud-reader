@@ -38,7 +38,7 @@ function serializeError(err, profileId = "") {
   };
 }
 
-async function handleSynthesize(msg) {
+async function handleSynthesize(msg, sender) {
   const settings = await getSettings();
   const profile =
     (msg.profileId && settings.profiles.find((p) => p.id === msg.profileId)) ||
@@ -48,6 +48,7 @@ async function handleSynthesize(msg) {
     return { ok: false, error: serializeError(new TtsError("Empty text chunk", { code: ERR_CODE.CONFIG }), profile?.id) };
   }
 
+  const tabId = sender?.tab?.id ?? -1;
   const speed = Number(msg.speed ?? settings.speed ?? 1.0);
   const wantTimestamps = Boolean(msg.wantTimestamps ?? settings.wordHighlight);
   const t0 = Date.now();
@@ -74,7 +75,7 @@ async function handleSynthesize(msg) {
     const profileTimeoutMs = Number(profile.timeoutMs) || 35000;
     const hardDeadlineMs = Math.max(profileTimeoutMs + 10000, 30000);
     const existing = !msg.bypassInFlight ? inFlight.get(key) : null;
-    const isFresh = existing && Date.now() - existing.startedAt < hardDeadlineMs;
+    const isFresh = existing && !existing.ac?.signal?.aborted && Date.now() - existing.startedAt < hardDeadlineMs;
     let entry = isFresh ? existing : null;
     if (!entry) {
       const ac = new AbortController();
@@ -108,7 +109,7 @@ async function handleSynthesize(msg) {
           clearTimeout(deadlineTimer);
           if (inFlight.get(key) === entry) inFlight.delete(key);
         });
-      entry = { promise, startedAt: Date.now() };
+      entry = { promise, startedAt: Date.now(), ac, tabId };
       inFlight.set(key, entry);
     }
     const res = await entry.promise;
@@ -177,7 +178,22 @@ ext.runtime.onMessage.addListener((msg, sender) => {
 
   switch (msg.type) {
     case MSG.SYNTHESIZE:
-      return handleSynthesize(msg);
+      return handleSynthesize(msg, sender);
+
+    case MSG.CANCEL_SYNTH: {
+      const tabId = sender?.tab?.id ?? -1;
+      let cancelled = 0;
+      for (const [k, entry] of inFlight.entries()) {
+        if (entry.tabId === tabId) {
+          try {
+            entry.ac?.abort();
+          } catch {}
+          inFlight.delete(k);
+          cancelled++;
+        }
+      }
+      return Promise.resolve({ ok: true, cancelled });
+    }
 
     case MSG.FETCH_VOICES:
       return resolveProfileForExtensionPage(msg, sender)

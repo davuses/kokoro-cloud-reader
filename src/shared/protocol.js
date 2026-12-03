@@ -5,6 +5,7 @@ export const ext = globalThis.browser ?? globalThis.chrome;
 export const MSG = {
   // Content/Reader -> Background
   SYNTHESIZE: "kcr:synthesize",
+  CANCEL_SYNTH: "kcr:cancelSynthesize",
   FETCH_VOICES: "kcr:fetchVoices",
   TEST_CONNECTION: "kcr:testConnection",
   OPEN_READER_TAB: "kcr:openReaderTab",

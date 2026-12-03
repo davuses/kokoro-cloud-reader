@@ -169,6 +169,7 @@ export class RemoteAudioPlayer {
     this.keepAliveUrl = null;
 
     this.session = null; // { batches, title, siteName, totalChars, profile, settings }
+    this.sessionId = 0;
     this.epoch = 0;
     this.batchIdx = 0;
     this.status = "idle"; // idle | loading | waking | playing | paused | error | done
@@ -177,6 +178,7 @@ export class RemoteAudioPlayer {
     this.wakingSec = 0;
     this.wakeTimer = null;
     this.pauseTimer = null;
+    this.seekTimer = null;
     this.pendingNextBatchIdx = null;
     this.pausedWhileLoading = false;
     this.speed = 1.0;
@@ -358,11 +360,12 @@ export class RemoteAudioPlayer {
   /** Request synthesis for `idx` via background proxy (with IndexedDB cache & zombie-promise recovery). */
   _ensurePrefetch(idx, epoch) {
     if (!this.session || idx < 0 || idx >= this.session.batches.length) return null;
+    const sessionId = this.sessionId;
     const profile = this.session.profile;
     const watchdogMs = Math.min(Math.max(Number(profile?.timeoutMs) || 30000, 15000) + 5000, 40000);
     const existing = this.prefetch.get(idx);
     const isStalePending = existing && !existing.ready && !existing.error && Date.now() - (existing.startedAt || 0) > watchdogMs;
-    if (existing && !existing.error && !isStalePending) return existing;
+    if (existing && !existing.error && !existing.cancelled && !isStalePending) return existing;
     if (existing) {
       if (existing.blobUrl) URL.revokeObjectURL(existing.blobUrl);
       this.prefetch.delete(idx);
@@ -370,7 +373,7 @@ export class RemoteAudioPlayer {
 
     const batch = this.session.batches[idx];
     const settings = this.session.settings;
-    const item = { promise: null, ready: null, blobUrl: null, error: null, startedAt: Date.now() };
+    const item = { promise: null, ready: null, blobUrl: null, error: null, cancelled: false, startedAt: Date.now() };
     const basePayload = {
       type: MSG.SYNTHESIZE,
       profileId: profile.id,
@@ -385,16 +388,29 @@ export class RemoteAudioPlayer {
         res = await this._sendSynthesizeWithWatchdog(basePayload, watchdogMs);
       } catch (firstErr) {
         // Auto-recover once if Firefox MV3 suspended/restarted the background Event Page mid-request
-        if (epoch !== this.epoch) return null;
-        if (firstErr?.retryable) {
+        if (sessionId !== this.sessionId) {
+          item.cancelled = true;
+          if (this.prefetch.get(idx) === item) this.prefetch.delete(idx);
+          return null;
+        }
+        if (firstErr?.retryable && epoch === this.epoch) {
           res = await this._sendSynthesizeWithWatchdog({ ...basePayload, bypassInFlight: true }, watchdogMs);
         } else {
           throw firstErr;
         }
       }
-      if (epoch !== this.epoch) return null;
+      if (sessionId !== this.sessionId) {
+        item.cancelled = true;
+        if (this.prefetch.get(idx) === item) this.prefetch.delete(idx);
+        return null;
+      }
       if (!res || !res.ok) {
         const err = res?.error || { message: "Synthesis failed", code: "ERR_NETWORK" };
+        if (err.code === "ERR_ABORTED") {
+          item.cancelled = true;
+          if (this.prefetch.get(idx) === item) this.prefetch.delete(idx);
+          return null;
+        }
         item.error = err;
         throw err;
       }
@@ -593,8 +609,23 @@ export class RemoteAudioPlayer {
       } finally {
         if (earlyPrefetchTimer) clearTimeout(earlyPrefetchTimer);
       }
+      // If a previously-aborted prefetch resolved to null while this epoch is still active, re-fetch cleanly once!
+      if (!ready && epoch === this.epoch) {
+        this.prefetch.delete(idx);
+        const fresh = this._ensurePrefetch(idx, epoch);
+        try {
+          ready = await fresh.promise;
+        } catch (err) {
+          if (epoch !== this.epoch) return;
+          this._failPlayback(err, false);
+          return;
+        }
+      }
     }
-    if (!ready || epoch !== this.epoch) return;
+    if (!ready || epoch !== this.epoch) {
+      if (epoch === this.epoch) this._clearWakeTimer();
+      return;
+    }
 
     this._clearWakeTimer();
     this.activeCues = ready.cues;
@@ -676,8 +707,16 @@ export class RemoteAudioPlayer {
     }
   }
 
+  _clearSeekTimer() {
+    if (this.seekTimer) {
+      clearTimeout(this.seekTimer);
+      this.seekTimer = null;
+    }
+  }
+
   async start({ batches, title, siteName, totalChars, profile, settings, startIdx = 0 }) {
     this.stop(false);
+    this.sessionId++;
     this.epoch++;
     const epoch = this.epoch;
     this.session = { batches, title, siteName, totalChars, profile, settings };
@@ -694,6 +733,7 @@ export class RemoteAudioPlayer {
     const wasLoading = this.status === "loading" || this.status === "waking";
     this._clearWakeTimer();
     this._clearPauseTimer(false);
+    this._clearSeekTimer();
     this._stopRaf();
     this._stopKeepAlive();
     if (wasLoading) {
@@ -766,10 +806,40 @@ export class RemoteAudioPlayer {
     if (!this.session) return;
     const clamped = Math.max(0, Math.min(this.session.batches.length - 1, idx));
     this.epoch++;
+    const epoch = this.epoch;
+    this._clearWakeTimer();
     this._clearPauseTimer();
+    this._clearSeekTimer();
+    this.pausedWhileLoading = false;
     if (this.usingFrameSink) this.frameSink?.stop();
     else this.audio.pause();
-    this._playBatch(clamped, this.epoch);
+
+    this.batchIdx = clamped;
+    this.error = null;
+    this.activeCues = null;
+    this.lastCueIdx = -1;
+    this.onWordCue({ batchIdx: clamped, cue: null, batch: this.session.batches[clamped] });
+
+    // If the target batch is already prefetched, play immediately with zero delay
+    if (this.prefetch.get(clamped)?.ready) {
+      this._startKeepAlive();
+      this._playBatch(clamped, epoch);
+      return;
+    }
+
+    // For uncached jumps, debounce rapid Next/Prev taps (260ms) and cancel stale in-flight fetches
+    // so intermediate skipped batches never pile up on Cloud Run!
+    this.status = "loading";
+    this._emit();
+    try {
+      ext.runtime?.sendMessage?.({ type: MSG.CANCEL_SYNTH })?.catch?.(() => {});
+    } catch {}
+    this.seekTimer = setTimeout(() => {
+      this.seekTimer = null;
+      if (epoch !== this.epoch || !this.session) return;
+      this._startKeepAlive();
+      this._playBatch(clamped, epoch);
+    }, 260);
   }
 
   next() {
@@ -815,8 +885,11 @@ export class RemoteAudioPlayer {
   /** Switch active profile (e.g. manual-only failover after an error) and retry current batch. */
   async switchProfile(newProfile, { autoPlay = true } = {}) {
     if (!this.session || !newProfile) return;
+    this.sessionId++;
     this.epoch++;
+    this._clearWakeTimer();
     this._clearPauseTimer();
+    this._clearSeekTimer();
     this.pendingNextBatchIdx = null;
     this.pausedWhileLoading = false;
     this._revokeAllPrefetch();
@@ -830,11 +903,16 @@ export class RemoteAudioPlayer {
   }
 
   stop(emit = true) {
+    this.sessionId++;
     this.epoch++;
     this._clearWakeTimer();
     this._clearPauseTimer();
+    this._clearSeekTimer();
     this._stopRaf();
     this._stopKeepAlive();
+    try {
+      ext.runtime?.sendMessage?.({ type: MSG.CANCEL_SYNTH })?.catch?.(() => {});
+    } catch {}
     if (this.usingFrameSink) {
       this.frameSink?.stop();
     } else {

@@ -8,7 +8,7 @@ const DEFAULT_SKIP_TAGS = new Set([
   "KOKORO-CLOUD-UI", "KOKORO-READER-UI",
 ]);
 
-const STRUCTURAL_TAGS = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "MENU", "DIALOG", "FIGCAPTION"]);
+const STRUCTURAL_TAGS = new Set(["NAV", "FOOTER", "ASIDE", "MENU", "DIALOG", "FIGCAPTION", "TIME"]);
 const STRUCTURAL_ROLES = new Set([
   "navigation", "banner", "contentinfo", "complementary", "menu", "menubar", "toolbar", "search", "dialog", "alertdialog", "tablist", "tooltip",
 ]);
@@ -18,19 +18,30 @@ const BLOCK_DISPLAYS = new Set([
 ]);
 
 const HARD_BOILERPLATE_RE =
-  /\b(mw-editsection|mw-jump-link|navbox|reflist|references|infobox|toc|table-of-contents|disqus|comment-list|comments-section|cookie-banner|cookie-consent|figcaption|photo-credit|image-credit|media-credit|media-caption|image-caption|photo-caption|img-caption|figure-caption|caption-text|share-bar|social-share|eyebrow|kicker)\b/i;
+  /\b(mw editsection|mw jump link|navbox|reflist|references|infobox|toc|table of contents|disqus|comment list|comments section|cookie banner|cookie consent|figcaption|photo credit|image credit|media credit|media caption|image caption|photo caption|img caption|figure caption|caption text|share bar|social share|eyebrow|kicker|byline|timestamp|dateline|publish date|published date|read time|reading time|article audio|audio player|audio bar|listen button|related content|related link|article bio|author bio|article tags|tag title|time byline|article info)\b/i;
 const SOFT_BOILERPLATE_RE =
-  /\b(comment|comments|related|recommended|read-next|more-stories|newsletter|subscribe|signup|sign-up|share|social|promo|sponsor|advert|ad-slot|cookie|consent|breadcrumb|author-bio|byline|tag-list|tags|pagination|pager|sidebar|caption|credit)\b/i;
-const OK_CONTENT_RE = /\b(article|body|content|entry|main|post|story|prose|markdown|column)\b/i;
+  /\b(comment|comments|related|recommended|read next|more stories|newsletter|subscribe|signup|sign up|share|social|promo|sponsor|advert|ad slot|cookie|consent|breadcrumb|author|tag list|tags|pagination|pager|sidebar|caption|credit|audio|listen|metadata|meta)\b/i;
+const OK_CONTENT_RE = /\b(article body|body content|body text|article content|entry content|post content|story body|prose|markdown|column|headline|title|standfirst|dek|subhead|feature content|article layout)\b/i;
 const PHOTO_CREDIT_TEXT_RE =
   /(?:^|\.\s+)(?:photographer|photo|photograph|image|credit|illustration|source|courtesy|getty\s+images|reuters|associated\s+press|bloomberg\s+photo)\s*:/i;
+const METADATA_NOISE_TEXT_RE =
+  /^(?:(?:(?:published|updated|posted|modified)\s+(?:on\s+)?)?(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*,?\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:,?\s+\d{4})?(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:am|pm)?(?:\s*[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?)?)?|(?:©|copyright)\b.*all\s+rights\s+reserved\.?)$/i;
+const UI_WIDGET_TEXT_RE =
+  /^(?:listen(?:\s+to\s+(?:this\s+)?article)?|\d+\s*min(?:ute)?s?\s+(?:read|listen)|\d+(?:\.\d+)?x|share|save|bookmark|print|gift(?:\s+this\s+article)?|follow|subscribe|sign\s+in|log\s+in|read(?:\s+(?:more|next))?:\s+.*|further\s+reading:\s+.*|watch:\s+.*|see\s+also:\s+.*)$/i;
+const BYLINE_TEXT_RE =
+  /^by\s+[A-Z][\w'.-]+(?:\s+(?:and|&|,)\s+[A-Z][\w'.-]+|\s+[A-Z][\w'.-]+){0,8}$/;
 const TRAILING_STOP_RE =
-  /^(related\s+(articles|posts|stories|reading|content)|recommended(\s+for\s+you)?|read\s+next|more\s+(from\b.*|stories|like\s+this)|comments?(\s*\(\d+\))?|leave\s+a\s+(comment|reply)|subscribe(\s+to\b.*)?|sign\s+up(\s+for\b.*)?|references|external\s+links|see\s+also|further\s+reading)$/i;
+  /^(about\s+the\s+author|explore\s+more\s+topics?|related\s+(articles|posts|stories|reading|content|topics)|recommended(\s+for\s+you)?|read\s+next|more\s+(from\b.*|on\b.*|stories|like\s+this)|most\s+(popular|read)|comments?(\s*\(\d+\))?|leave\s+a\s+(comment|reply)|subscribe(\s+to\b.*)?|sign\s+up(\s+to\b.*)?|references|external\s+links|see\s+also|further\s+reading)$/i;
 const PROTECTED_TAGS = new Set(["ARTICLE", "MAIN", "P", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
 function elSig(el) {
   const cls = typeof el.className === "string" ? el.className : "";
-  return `${cls} ${el.id || ""}`;
+  const raw = `${cls} ${el.id || ""} ${el.getAttribute?.("data-testid") || ""} ${el.getAttribute?.("data-component") || ""}`;
+  return raw
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function paragraphChars(el) {
@@ -153,16 +164,36 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
   function isClippedAway(el, rr) {
     let n = el;
     let depth = 0;
+    let insideVerticalScroller = false;
     while (n && n !== doc.body && n !== doc.documentElement && depth++ < 12) {
       const s = cs(n);
-      if (s.overflowX !== "visible" || s.overflowY !== "visible" || s.clipPath !== "none" || (s.clip && s.clip !== "auto")) {
+      const clipsY = s.overflowY === "hidden" || s.overflowY === "clip";
+      const clipsX = s.overflowX === "hidden" || s.overflowX === "clip";
+      const scrollableY = s.overflowY === "auto" || s.overflowY === "scroll";
+      if (clipsX || clipsY || scrollableY || s.clipPath !== "none" || (s.clip && s.clip !== "auto")) {
         const ar = n.getBoundingClientRect();
-        const hiddenY = s.overflowY !== "visible" && (ar.height === 0 || rr.bottom <= ar.top || rr.top >= ar.bottom);
-        const hiddenX = s.overflowX !== "visible" && (ar.width === 0 || rr.right <= ar.left || rr.left >= ar.right);
+        if (scrollableY) {
+          if (ar.height === 0) return true;
+          insideVerticalScroller = true;
+        }
+        // Once content lives inside a real vertical scroll container (e.g. FT PWA column),
+        // an outer viewport shell with overflow:hidden does NOT hide below-the-fold paragraphs.
+        const hiddenY = !insideVerticalScroller && clipsY && (ar.height === 0 || rr.bottom <= ar.top || rr.top >= ar.bottom);
+        const hiddenX = clipsX && (ar.width === 0 || rr.right <= ar.left || rr.left >= ar.right);
         if (hiddenY || hiddenX) return true;
       }
       n = n.parentElement;
     }
+    return false;
+  }
+
+  function isOffscreenHorizontalPane(el) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return true;
+    const vw = win.innerWidth || 0;
+    const sw = doc.documentElement?.scrollWidth || vw;
+    // Detect horizontal swipe carousels (e.g. app.ft.com) where sibling panes sit at x = -vw or x = +vw while page doesn't horizontally scroll
+    if (vw > 0 && sw <= vw + 4 && (r.right <= 2 || r.left >= vw - 2)) return true;
     return false;
   }
 
@@ -186,12 +217,17 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
     let stoppedTrailing = false;
 
     function isBoilerplateContainer(el) {
-      if (!isSmart || PROTECTED_TAGS.has(el.tagName)) return false;
+      if (!isSmart) return false;
       const sig = elSig(el);
       if (HARD_BOILERPLATE_RE.test(sig)) {
+        // Even a <P> carrying explicit byline/timestamp/related-link classes should be skipped,
+        // unless it holds a huge fraction of the article's prose.
+        if (el.tagName === "H1" || el.tagName === "ARTICLE" || el.tagName === "MAIN") return false;
         if (paragraphChars(el) >= rootPChars * 0.35) return false;
+        if (el.tagName === "P" && (el.textContent || "").trim().length >= 260) return false;
         return true;
       }
+      if (PROTECTED_TAGS.has(el.tagName)) return false;
       if (SOFT_BOILERPLATE_RE.test(sig) && !OK_CONTENT_RE.test(sig)) {
         if (paragraphChars(el) < rootPChars * 0.25) return true;
       }
@@ -204,12 +240,27 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
       return false;
     }
 
+    function isSiteBannerHeader(el) {
+      if (el.tagName !== "HEADER") return false;
+      if (el.getAttribute("role") === "banner") return true;
+      // An <article><header><h1>...</h1></header> is the article's title header — keep it!
+      if (el.querySelector("h1")) return false;
+      if (el.closest("article")) {
+        // Inside an article without an H1: skip only if it looks like a nav bar
+        return Boolean(el.querySelector("nav")) || linkDensityOf(el) > 0.55;
+      }
+      // Top-level site <header> outside <article> without H1 is site chrome
+      return true;
+    }
+
     function skipEl(el) {
       if (el === host || skipTags.has(el.tagName)) return true;
       if (isHiddenEl(el)) return true;
       if (range && !range.intersectsNode(el)) return true;
       const role = el.getAttribute("role");
       if (isSmart && (STRUCTURAL_TAGS.has(el.tagName) || (role && STRUCTURAL_ROLES.has(role)))) return true;
+      if (isSmart && isSiteBannerHeader(el)) return true;
+      if (isSmart && isOffscreenHorizontalPane(el)) return true;
       if (isBoilerplateContainer(el)) return true;
       if (!readCode && el.tagName === "PRE") return true;
       return false;
@@ -302,18 +353,28 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
         if (seenTexts.has(b.text)) return;
         seenTexts.add(b.text);
       }
+      const trimmedText = b.text.trim();
+      const isHeadingTag = /^H[1-6]$/.test(container.tagName);
       if (isSmart) {
         // Skip photo captions / credits inside <figure> or ending with "Photographer: ..."
         if (container.closest?.("figure, figcaption") && b.text.length < 260) return;
-        if (b.text.length <= 240 && PHOTO_CREDIT_TEXT_RE.test(b.text)) return;
+        if (b.text.length <= 240 && PHOTO_CREDIT_TEXT_RE.test(trimmedText)) return;
+        // Skip standalone timestamps, audio/read-time UI labels, and inline "Read: ..." promo links
+        if (!isHeadingTag && trimmedText.length <= 320) {
+          if (trimmedText.length <= 160 && METADATA_NOISE_TEXT_RE.test(trimmedText)) return;
+          if (UI_WIDGET_TEXT_RE.test(trimmedText)) return;
+          if (proseBlocks === 0 && trimmedText.length <= 120 && BYLINE_TEXT_RE.test(trimmedText)) return;
+          if (proseBlocks === 0 && trimmedText.length <= 5 && /^(and|or|by|&|\||·|•)$/i.test(trimmedText)) return;
+        }
       }
-      if (isSmart && /^H[1-6]$/.test(container.tagName) && proseBlocks >= 2 && proseChars >= 200) {
-        if (TRAILING_STOP_RE.test(b.text.trim())) {
+      if (isSmart && proseBlocks >= 2 && proseChars >= 200) {
+        const isSectionHeading = isHeadingTag || (trimmedText.length <= 60 && /\b(heading|title|section)\b/i.test(elSig(container)));
+        if (isSectionHeading && TRAILING_STOP_RE.test(trimmedText)) {
           stoppedTrailing = true;
           return;
         }
       }
-      if (!/^H[1-6]$/.test(container.tagName) && b.text.length >= 40) {
+      if (!isHeadingTag && b.text.length >= 40) {
         proseBlocks++;
         proseChars += b.text.length;
       }
@@ -381,7 +442,7 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
     const body = doc.body;
     const candidateSet = new Set(
       doc.querySelectorAll(
-        "article, main, [role=main], [itemprop=articleBody], .post-content, .entry-content, .article-body, #content, #main",
+        "article, main, [role=main], [itemprop=articleBody], .post-content, .entry-content, .article-body, #content, #main, section.centerColumn, [class*='centerColumn']",
       ),
     );
     for (const p of doc.querySelectorAll("p")) {
@@ -394,7 +455,7 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
     let bestScore = 0;
     let bestPChars = 0;
     for (const c of candidateSet) {
-      if (c === body || c === doc.documentElement || isHiddenEl(c)) continue;
+      if (c === body || c === doc.documentElement || isHiddenEl(c) || isOffscreenHorizontalPane(c)) continue;
       const sig = elSig(c);
       if (HARD_BOILERPLATE_RE.test(sig) && !PROTECTED_TAGS.has(c.tagName)) continue;
       if (STRUCTURAL_TAGS.has(c.tagName)) continue;
@@ -410,6 +471,10 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
       } else if (c.tagName === "MAIN" || c.getAttribute("role") === "main") {
         bonus = 1.15;
       }
+      // Prefer a tighter visible pane over a multi-article gallery wrapper containing off-screen panes
+      if (c.querySelectorAll("h1").length >= 2) {
+        bonus *= 0.65;
+      }
       const baseText = pChars >= 160 ? pChars : rawLen * 0.5;
       const score = baseText * (1 - Math.min(0.85, ld)) * bonus;
       if (score > bestScore) {
@@ -422,6 +487,39 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
     return body;
   }
 
+  function findArticleTitleBlock(root) {
+    const scope = root.closest?.("article, main, section") || doc.body;
+    const candidates = [...scope.querySelectorAll("h1"), ...(scope !== doc.body ? [...doc.querySelectorAll("h1")] : [])];
+    const seen = new Set();
+    let bestEl = null;
+    let bestScore = -1;
+    const titleLower = (doc.title || "").toLowerCase();
+
+    for (const h1 of candidates) {
+      if (seen.has(h1)) continue;
+      seen.add(h1);
+      if (isHiddenEl(h1) || isOffscreenHorizontalPane(h1)) continue;
+      const text = (h1.innerText || h1.textContent || "").replace(/\s+/g, " ").trim();
+      if (text.length < 8 || text.length > 260) continue;
+      const r = h1.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) continue;
+      let score = r.height;
+      if (scope.contains(h1)) score += 60;
+      // Boost H1 that shares words with document.title
+      const words = text.toLowerCase().split(/\W+/).filter((w) => w.length >= 4);
+      const overlap = words.filter((w) => titleLower.includes(w)).length;
+      score += overlap * 25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = h1;
+      }
+    }
+    if (!bestEl) return null;
+    const bs = collectBlocks(bestEl, { mode: "all" });
+    if (!bs.length) return null;
+    return { ...bs[0], el: bestEl, tag: "H1", kind: "heading" };
+  }
+
   function extractPage(mode = "smart") {
     if (!doc.body) return [];
     let blocks = [];
@@ -431,6 +529,13 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
       const totalChars = (bs) => bs.reduce((n, b) => n + b.text.length, 0);
       if (root !== doc.body && totalChars(blocks) < 120) blocks = collectBlocks(doc.body, { mode: "smart" });
       if (totalChars(blocks) < 120) blocks = collectBlocks(doc.body, { mode: "all" });
+      // If smart extraction picked a body container below the page's real H1 title, prepend the H1 cleanly
+      if (blocks.length > 0 && !blocks.some((b, idx) => idx <= 3 && b.tag === "H1")) {
+        const titleBlock = findArticleTitleBlock(root);
+        if (titleBlock && !blocks.some((b) => b.text === titleBlock.text)) {
+          blocks.unshift(titleBlock);
+        }
+      }
     } else {
       blocks = collectBlocks(doc.body, { mode: "all" });
     }

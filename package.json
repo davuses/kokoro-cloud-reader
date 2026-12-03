@@ -1,6 +1,6 @@
 {
   "name": "kokoro-cloud-reader",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "description": "Firefox for Android & Desktop MV3 add-on that reads web articles aloud via remote TTS APIs (GCP Kokoro-FastAPI, OpenAI TTS, ElevenLabs) with adaptive chunking, word highlighting, and lock-screen controls.",
   "type": "module",
