@@ -14,11 +14,11 @@ const STRUCTURAL_ROLES = new Set([
 ]);
 const BLOCK_DISPLAYS = new Set([
   "block", "flex", "grid", "list-item", "table", "table-row", "table-cell", "table-caption",
-  "table-row-group", "table-header-group", "table-footer-group", "flow-root", "inline-flex", "inline-grid", "inline-table", "-webkit-box",
+  "table-row-group", "table-header-group", "table-footer-group", "flow-root", "-webkit-box",
 ]);
 
 const HARD_BOILERPLATE_RE =
-  /\b(mw editsection|mw jump link|navbox|reflist|references|infobox|toc|table of contents|disqus|comment list|comments section|cookie banner|cookie consent|figcaption|photo credit|image credit|media credit|media caption|image caption|photo caption|img caption|figure caption|caption text|share bar|social share|eyebrow|kicker|byline|timestamp|dateline|publish date|published date|read time|reading time|article audio|audio player|audio bar|listen button|related content|related link|article bio|author bio|article tags|tag title|time byline|article info)\b/i;
+  /\b(mw editsection|mw jump link|navbox|reflist|references|infobox|toc|table of contents|disqus|comment list|comments section|cookie banner|cookie consent|figcaption|photo credit|image credit|media credit|media caption|image caption|photo caption|img caption|figure caption|caption text|share bar|social share|eyebrow|kicker|byline|timestamp|dateline|publish date|published date|read time|reading time|article audio|audio player|audio bar|listen button|related content|related link|article bio|author bio|article tags|tag title|time byline|article info|chiclet|chiclet style|stock ticker|ticker chip|quote chip|quote pill)\b/i;
 const SOFT_BOILERPLATE_RE =
   /\b(comment|comments|related|recommended|read next|more stories|newsletter|subscribe|signup|sign up|share|social|promo|sponsor|advert|ad slot|cookie|consent|breadcrumb|author|tag list|tags|pagination|pager|sidebar|caption|credit|audio|listen|metadata|meta)\b/i;
 const OK_CONTENT_RE = /\b(article body|body content|body text|article content|entry content|post content|story body|prose|markdown|column|headline|title|standfirst|dek|subhead|feature content|article layout)\b/i;
@@ -27,7 +27,8 @@ const PHOTO_CREDIT_TEXT_RE =
 const METADATA_NOISE_TEXT_RE =
   /^(?:(?:(?:published|updated|posted|modified)\s+(?:on\s+)?)?(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*,?\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:,?\s+\d{4})?(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:am|pm)?(?:\s*[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?)?)?|(?:©|copyright)\b.*all\s+rights\s+reserved\.?)$/i;
 const UI_WIDGET_TEXT_RE =
-  /^(?:listen(?:\s+to\s+(?:this\s+)?article)?|\d+\s*min(?:ute)?s?\s+(?:read|listen)|\d+(?:\.\d+)?x|share|save|bookmark|print|gift(?:\s+this\s+article)?|follow|subscribe|sign\s+in|log\s+in|read(?:\s+(?:more|next))?:\s+.*|further\s+reading:\s+.*|watch:\s+.*|see\s+also:\s+.*)$/i;
+  /^(?:listen(?:\s+to\s+(?:this\s+)?article)?|\d+\s*min(?:ute)?s?\s+(?:read|listen)|\d+(?:\.\d+)?x|share|save|bookmark|print|gift(?:\s+this\s+article)?|follow|subscribe|sign\s+in|log\s+in|view\s+this\s+post\s+on\s+\w+|open\s+video\b.*media\s+player|read(?:\s+(?:more|next))?:\s+.*|further\s+reading:\s+.*|watch:\s+.*|see\s+also:\s+.*)$/i;
+const INLINE_PHRASING_TAGS = new Set(["SPAN", "A", "STRONG", "EM", "B", "I", "U", "S", "SMALL", "MARK", "ABBR", "CITE", "Q", "SUB", "SUP", "CODE", "KBD", "VAR"]);
 const BYLINE_TEXT_RE =
   /^by\s+[A-Z][\w'.-]+(?:\s+(?:and|&|,)\s+[A-Z][\w'.-]+|\s+[A-Z][\w'.-]+){0,8}$/;
 const TRAILING_STOP_RE =
@@ -299,6 +300,16 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
           }
         }
       }
+      if (text.length <= 28 && /^[A-Z]{1,6}(?:\.[A-Z])?\s*[+-▲▼]?\s*\d+(?:\.\d+)?%$/.test(text)) {
+        return true;
+      }
+      if (/\b(sr only|visually hidden|hidden label|screen reader)\b/i.test(elSig(el))) {
+        return true;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1 && r.height <= 1 && cs(el).display !== "contents") {
+        return true;
+      }
       if (text.length <= 40) {
         const s = cs(el);
         if (s.userSelect === "none" || s.webkitUserSelect === "none") return true;
@@ -406,7 +417,8 @@ export function createExtractor(doc = document, { hostTag = "kokoro-cloud-ui", r
           flush();
           continue;
         }
-        if (isBlockLevel(child) || cs(child).display === "contents" || hasBlockDescendant(child)) {
+        const keepInlineInParagraph = el.tagName === "P" && INLINE_PHRASING_TAGS.has(child.tagName) && !isBlockLevel(child);
+        if (!keepInlineInParagraph && (isBlockLevel(child) || cs(child).display === "contents" || hasBlockDescendant(child))) {
           flush();
           if (!stoppedTrailing) visit(child);
         } else {
