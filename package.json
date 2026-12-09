@@ -23,7 +23,9 @@
     "test:timestamps": "node --test test/timestamps.test.mjs",
     "test:cache": "node --test test/cache.test.mjs",
     "test:providers": "node --test test/providers.test.mjs",
-    "test:unit": "node --test test/chunker.test.mjs test/timestamps.test.mjs test/cache.test.mjs test/providers.test.mjs",
+    "test:phonemize": "node test/phonemize.test.mjs",
+    "test:audio": "node test/audio.test.mjs",
+    "test:unit": "node --test test/chunker.test.mjs test/timestamps.test.mjs test/cache.test.mjs test/providers.test.mjs && node test/phonemize.test.mjs && node test/audio.test.mjs",
     "test:e2e": "node test/e2e-firefox.mjs",
     "test": "npm run test:unit && npm run build && npm run lint:ext"
   },

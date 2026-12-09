@@ -1,8 +1,16 @@
 // Misaki G2P (hexgrad/misaki, Apache-2.0) with automatic E2M-mapped eSpeak fallback.
 // - Primary lookup: bundled Misaki US/GB gold+silver lexicons (~183k/197k entries, gzip-compressed)
 // - Morphological stemming: exact Misaki -s, -ed, -ing voicing rules
-// - OOV fallback: groups adjacent unknown words/numbers into a single eSpeak-NG call
-//   (preserving phrase stress for multi-word proper nouns) and converts IPA via Misaki's E2M table.
+// - OOV fallback: conservative Mandarin Pinyin G2P before grouping remaining unknown words/numbers
+//   into a single eSpeak-NG call (preserving phrase stress) converted via Misaki's E2M table.
+
+import {
+  NON_PINYIN_OVERRIDES_US,
+  NON_PINYIN_OVERRIDES_GB,
+  isChineseXiContext,
+  detectOovPinyin,
+  syllablesToEnglishKokoro,
+} from "./pinyin.js";
 
 const US_TAUS = new Set("AIOWYiuæɑəɛɪɹʊʌ");
 const VOWELS = new Set("AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻ");
@@ -55,28 +63,144 @@ export function espeakToMisaki(ps, british = false) {
 
 // Curated case-sensitive overrides for known dictionary collisions and high-frequency proper nouns.
 const PHRASE_OVERRIDES_US = [
+  [/\bXi Jinping['’]s\b/g, "ʃi ʤˈɪnpɪŋz"],
   [/\bXi Jinping\b/g, "ʃi ʤˈɪnpɪŋ"],
   [/\bLos Angeles\b/g, "lˌɑs ˈænʤəlɪs"],
 ];
 const PHRASE_OVERRIDES_GB = [
+  [/\bXi Jinping['’]s\b/g, "ʃiː ʤˈɪnpɪŋz"],
   [/\bXi Jinping\b/g, "ʃiː ʤˈɪnpɪŋ"],
   [/\bLos Angeles\b/g, "lˌɒs ˈænʤəlɪs"],
 ];
 
 const WORD_OVERRIDES_US = {
+  ...NON_PINYIN_OVERRIDES_US,
   OpenAI: "ˈOpən ˌAˈI",
   ChatGPT: "ʧˈæt ʤˌi pˌi tˈi",
   Kokoro: "kˈOkəɹO",
   Misaki: "mɪsˈɑki",
   Nguyen: "wˈɪn",
+  Huawei: "hwˈɑwˌA",
+  IPO: "ˌIpˌiˈO",
+  IMF: "ˌIˌɛmˈɛf",
+  FAQ: "ˌɛfˌAkjˈu",
+  ETA: "ˌitˌiˈA",
+  LED: "ˌɛlˌidˈi",
+  OS: "ˌOˈɛs",
+  ASML: "ˌAˌɛsˌɛmˈɛl",
 };
 const WORD_OVERRIDES_GB = {
+  ...NON_PINYIN_OVERRIDES_GB,
   OpenAI: "ˈQpən ˌAˈI",
   ChatGPT: "ʧˈæt ʤˌiː pˌiː tˈiː",
   Kokoro: "kˈQkəɹQ",
   Misaki: "mɪsˈɑːki",
   Nguyen: "wˈɪn",
+  Huawei: "hwˈɑːwˌA",
+  IPO: "ˌIpˌiːˈQ",
+  IMF: "ˌIˌɛmˈɛf",
+  FAQ: "ˌɛfˌAkjˈuː",
+  ETA: "ˌiːtˌiːˈA",
+  LED: "ˌɛlˌiːdˈiː",
+  OS: "ˌQˈɛs",
+  ASML: "ˌAˌɛsˌɛmˈɛl",
 };
+
+// Initialisms that collide with common lowercase English words; applied only in mixed-case prose
+// (skipped in ALL-CAPS headlines/shouting like "JOIN US TODAY" or "HOW IT WORKS").
+const MIXED_CASE_OVERRIDES_US = {
+  US: "jˌuˈɛs",
+  ID: "ˌIdˈi",
+  IT: "ˌItˈi",
+  LA: "ˌɛlˈA",
+  ER: "ˌiˈɑɹ",
+  IDE: "ˌIdˌiˈi",
+  COO: "sˌiˌOˈO",
+  ALS: "ˌAˌɛlˈɛs",
+  MMS: "ˌɛmˌɛmˈɛs",
+};
+const MIXED_CASE_OVERRIDES_GB = {
+  US: "jˌuːˈɛs",
+  ID: "ˌIdˈiː",
+  IT: "ˌItˈiː",
+  LA: "ˌɛlˈA",
+  ER: "ˌiːˈɑː",
+  IDE: "ˌIdˌiːˈiː",
+  COO: "sˌiːˌQˈQ",
+  ALS: "ˌAˌɛlˈɛs",
+  MMS: "ˌɛmˌɛmˈɛs",
+};
+
+const LETTER_A_PREV_RE =
+  /^(?:grade|series|class|type|plan|option|vitamin|group|tier|level|part|section|appendix|exhibit|model|version|phase|stage|table|figure|column|row|side|team|list|track|block|zone|gate|terminal|line|route|highway|hepatitis|scale|key|note|chord|flat|sharp|major|minor|letter|from|between|and|or)$/i;
+const LETTER_A_NEXT_RE = /^(?:and|or|to|through|thru|plus|minus|flat|sharp|major|minor)$/i;
+
+// Contextual disambiguation for the heteronym "live" (verb /lɪv/ vs adjective/adverb /laɪv/).
+// Flattened Misaki lexicons store "live" as "lˈIv" (ADJ), so verb uses need contextual override.
+const LIVE_ADJ_NEXT_RE =
+  /^(?:stream|streams|streaming|music|show|shows|broadcast|broadcasts|concert|concerts|performance|performances|event|events|coverage|video|audio|feed|feeds|tv|television|radio|chat|session|sessions|demo|demos|album|albums|action|wire|wires|ammo|ammunition|round|rounds|fire|audience|audiences|band|bands|blog|update|updates|data|view|report|reports|recording|recordings|match|matches|game|games|sports|score|scores|betting|support|agent|agents|animal|animals|plant|plants|cell|cells|virus|vaccine|culture|cultures|lobster|fish|bait|coral|oak|stock|cattle|load|circuit|current|voltage|grenade|bomb|shell|mine|from)$/i;
+const LIVE_ADJ_ON_NEXT2_RE = /^(?:air|stage|tv|television|camera|radio|screen|youtube|twitch|x)$/i;
+const LIVE_ADJ_PREV_RE =
+  /^(?:go|goes|going|went|gone|is|are|was|were|be|been|being|stay|stays|staying|stayed|remain|remains|broadcast|broadcasting|stream|streaming|streamed|aired|airing|performed|performing|recorded|played|playing|a|an|the|this|that|these|those|my|our|your|his|her|their|its|first|second|new|full|free|real|true|actual|daily|weekly|annual)$/i;
+const LIVE_VERB_PREV_RE =
+  /^(?:i|we|you|they|who|that|which|to|will|would|shall|should|can|could|may|might|must|do|did|don['’]t|didn['’]t|doesn['’]t|not|never|still|also|now|just|only|actually|really|mostly|mainly|barely|merely|hardly|even|ever|always|often|sometimes|usually|long|let|lets|help|helps|helped|make|makes|made|want|wants|wanted|need|needs|needed|choose|chose|learn|learned|try|trying|tried|plan|planned|hope|hoped|used|ought)$/i;
+const LIVE_VERB_NEXT_RE =
+  /^(?:in|into|on|upon|at|by|with|without|through|throughout|under|near|beyond|among|within|inside|outside|together|alone|apart|forever|longer|here|there|where|away|off|out|up|down|well|happily|peacefully|comfortably|freely|fully|differently|better|worse|as|like|for|until|till|past)$/i;
+
+function isLiveVerbContext(prevWord, nextWord, nextNextWord = "") {
+  if (nextWord && LIVE_ADJ_NEXT_RE.test(nextWord)) return false;
+  if (nextWord && nextWord.toLowerCase() === "on" && nextNextWord && LIVE_ADJ_ON_NEXT2_RE.test(nextNextWord)) {
+    return false;
+  }
+  if (prevWord && LIVE_VERB_PREV_RE.test(prevWord)) return true;
+  if (prevWord && LIVE_ADJ_PREV_RE.test(prevWord)) return false;
+  if (nextWord && LIVE_VERB_NEXT_RE.test(nextWord)) return true;
+  return false;
+}
+
+/**
+ * Post-process a single phoneme segment for Kokoro compatibility.
+ * Running this per-entry before stitching keeps wordSpans character offsets exact.
+ */
+export function postProcessPhonemes(ps, language = "a") {
+  let processed = ps
+    .replace(/kəkˈoːɹoʊ/g, "kˈOkəɹO")
+    .replace(/kəkˈɔːɹəʊ/g, "kˈQkəɹQ")
+    .replace(/ʲ/g, "j")
+    .replace(/r/g, "ɹ")
+    .replace(/x/g, "k")
+    .replace(/ɬ/g, "l")
+    .replace(/(?<=[a-zɹː])(?=hˈʌndɹɪd)/g, " ")
+    .replace(/ z(?=[;:,.!?¡¿—…"«»“” ]|$)/g, "z");
+  if (language === "a") processed = processed.replace(/(?<=nˈIn)ti(?!ː)/g, "di");
+  return processed;
+}
+
+/**
+ * Detect ALL-CAPS shouting/headline context (e.g. "JOIN US TODAY", "HOW IT WORKS").
+ * Returns true only when no word contains lowercase letters AND at least one 3+ letter
+ * ALL-CAPS token is an ordinary lowercase dictionary word (not an acronym like GDP/CPI).
+ */
+function isAllCapsContext(words, dict) {
+  let shoutedRealWords = 0;
+  for (const w of words) {
+    if (!w) continue;
+    if (/[a-z]/.test(w)) return false;
+    if (/^[A-Z]{3,}$/.test(w)) {
+      if (Object.prototype.hasOwnProperty.call(WORD_OVERRIDES_US, w)) continue;
+      if (Object.prototype.hasOwnProperty.call(dict, w.toLowerCase())) shoutedRealWords++;
+    }
+  }
+  return shoutedRealWords >= 1;
+}
+
+function isLetterAContext(prevWord, nextWord, hasPunctAfter) {
+  if (hasPunctAfter || !nextWord) return true;
+  if (/^[A-Z]$/.test(nextWord)) return true;
+  if (prevWord && LETTER_A_PREV_RE.test(prevWord)) return true;
+  if (LETTER_A_NEXT_RE.test(nextWord)) return true;
+  return false;
+}
 
 const lexiconCache = new Map();
 let customLoader = null;
@@ -145,43 +269,93 @@ function directLookup(dict, word) {
   return null;
 }
 
-function lookupWord(dict, word, british) {
+function lookupExact(dict, word, british, allCaps = false) {
   const overrides = british ? WORD_OVERRIDES_GB : WORD_OVERRIDES_US;
   if (Object.prototype.hasOwnProperty.call(overrides, word)) return overrides[word];
+  if (!allCaps) {
+    const mixed = british ? MIXED_CASE_OVERRIDES_GB : MIXED_CASE_OVERRIDES_US;
+    if (Object.prototype.hasOwnProperty.call(mixed, word)) return mixed[word];
+  }
+  return directLookup(dict, word);
+}
 
-  const exact = directLookup(dict, word);
+function isOovInitialism(word) {
+  return /^[A-Z]{2,3}$/.test(word) || /^[B-DF-HJ-NP-TV-XZ]{4,5}$/.test(word);
+}
+
+function spellInitialism(word, dict) {
+  let out = "";
+  for (let i = 0; i < word.length; i++) {
+    const letterPs = dict[word[i]];
+    if (!letterPs) return null;
+    out += i < word.length - 1 ? letterPs.replace(/ˈ/g, "ˌ") : letterPs;
+  }
+  return out;
+}
+
+function lookupPluralInitialism(dict, word, british) {
+  // Possessive / plural on an OOV ALL-CAPS initialism:
+  // - "UK's", "UK’s", "UK'S" (after normalize_text), "FBI's", "UN's"
+  // - "APIs", "CPUs", "GPUs", "MRIs", "EEGs", "UKs" (lowercase -s only, never uppercase -S like "HTTPS"/"GPS")
+  if (word.length < 3) return null;
+  let base = null;
+  if (word.endsWith("'s") || word.endsWith("’s") || word.endsWith("'S") || word.endsWith("’S")) {
+    base = word.slice(0, -2);
+  } else if (word.endsWith("s")) {
+    base = word.slice(0, -1);
+  }
+  if (base && isOovInitialism(base) && !directLookup(dict, base)) {
+    const spelled = spellInitialism(base, dict);
+    if (spelled) return suffixS(spelled, british);
+  }
+  return null;
+}
+
+function lookupWord(dict, word, british, allCaps = false) {
+  // Check plural/possessive OOV ALL-CAPS initialisms (e.g. APIs, CPUs, UK'S) before lowercasing
+  // in directLookup, so lexicon collisions like lowercase "apis"/"cpus" never shadow them.
+  const pluralInit = lookupPluralInitialism(dict, word, british);
+  if (pluralInit) return pluralInit;
+
+  const exact = lookupExact(dict, word, british, allCaps);
   if (exact) return exact;
 
   // Possessive / plural -s, -es (only after sibilants/o), -ies
   const lower = word.toLowerCase();
   if (lower.length >= 3 && lower.endsWith("s")) {
     let base = null;
-    if (!lower.endsWith("ss")) base = directLookup(dict, word.slice(0, -1));
+    if (!lower.endsWith("ss")) base = lookupExact(dict, word.slice(0, -1), british, allCaps);
     if (
       !base &&
-      (lower.endsWith("'s") || (lower.length > 4 && /(?:[sxz]|[cs]h|o)es$/.test(lower)))
+      (lower.endsWith("'s") || lower.endsWith("’s") || (lower.length > 4 && /(?:[sxz]|[cs]h|o)es$/.test(lower)))
     ) {
-      base = directLookup(dict, word.slice(0, -2));
+      base = lookupExact(dict, word.slice(0, -2), british, allCaps);
     }
     if (!base && lower.length > 4 && lower.endsWith("ies")) {
-      base = directLookup(dict, word.slice(0, -3) + "y");
+      base = lookupExact(dict, word.slice(0, -3) + "y", british, allCaps);
     }
     if (base) return suffixS(base, british);
+  }
+
+  // OOV ALL-CAPS initialisms (e.g. UK, EEG, ECG, EKG, MRI, ICU, UX, EV, PTSD, HTTPS)
+  if (isOovInitialism(word)) {
+    const spelled = spellInitialism(word, dict);
+    if (spelled) return spelled;
   }
 
   // Past tense -d, -ed
   if (lower.length >= 4 && lower.endsWith("d")) {
     let base = null;
-    if (!lower.endsWith("dd")) base = directLookup(dict, word.slice(0, -1));
+    if (!lower.endsWith("dd")) base = lookupExact(dict, word.slice(0, -1), british, allCaps);
     if (!base && lower.length > 4 && lower.endsWith("ed") && !lower.endsWith("eed")) {
-      base = directLookup(dict, word.slice(0, -2));
+      base = lookupExact(dict, word.slice(0, -2), british, allCaps);
     }
     if (base) return suffixEd(base, british);
   }
 
   // -ing
   if (lower.length >= 5 && lower.endsWith("ing")) {
-    const base = lower.length > 5 ? directLookup(dict, word.slice(0, -3)) : null;
+    const base = lower.length > 5 ? lookupExact(dict, word.slice(0, -3), british, allCaps) : null;
     if (base) return suffixIng(base, british);
   }
 
@@ -189,7 +363,7 @@ function lookupWord(dict, word, british) {
   if (word.includes("-") && word.length > 2) {
     const parts = word.split("-").filter(Boolean);
     if (parts.length > 1) {
-      const resolved = parts.map((p) => lookupWord(dict, p, british));
+      const resolved = parts.map((p) => lookupWord(dict, p, british, allCaps));
       if (resolved.every(Boolean)) return resolved.join(" ");
     }
   }
@@ -235,15 +409,35 @@ export async function phonemizeClause(clause, language, espeakFallback) {
 
   const rawTokens = text.match(TOKEN_RE);
   if (!rawTokens || rawTokens.length === 0) return "";
+  const allCaps = isAllCapsContext(rawTokens, dict);
 
-  // First pass: resolve every token that hits Misaki or an override; mark OOV tokens as null
-  const items = rawTokens.map((tok) => {
+  // First pass: resolve every token that hits Misaki, contextual Xi, or OOV Pinyin; mark remaining OOV as null
+  const items = rawTokens.map((tok, idx) => {
     if (sentinels.has(tok)) return { tok, ps: sentinels.get(tok), isThe: false };
     if (tok === "a") return { tok, ps: "ɐ", isThe: false };
+    const prevTok = idx > 0 ? rawTokens[idx - 1] : "";
+    const nextTok = idx + 1 < rawTokens.length ? rawTokens[idx + 1] : "";
+    if (tok === "A") {
+      return { tok, ps: isLetterAContext(prevTok, nextTok, !nextTok) ? "ˈA" : "ɐ", isThe: false };
+    }
     if (tok.toLowerCase() === "the") return { tok, ps: null, isThe: true };
+    if (tok.toLowerCase() === "live") {
+      const nextNextTok = idx + 2 < rawTokens.length ? rawTokens[idx + 2] : "";
+      if (isLiveVerbContext(prevTok, nextTok, nextNextTok)) return { tok, ps: "lˈɪv", isThe: false };
+    }
+    if (isChineseXiContext(tok, prevTok, nextTok, clause)) {
+      const base = british ? "ʃiː" : "ʃi";
+      return { tok, ps: /['’]s$/.test(tok) ? suffixS(base, british) : base, isThe: false };
+    }
     if (/^[A-Za-z]/.test(tok) && !/\d/.test(tok)) {
-      const ps = lookupWord(dict, tok, british);
+      const ps = lookupWord(dict, tok, british, allCaps);
       if (ps) return { tok, ps, isThe: false };
+      const pinyinHit = detectOovPinyin(tok, prevTok, nextTok, (w) => directLookup(dict, w) !== null);
+      if (pinyinHit) {
+        let pps = syllablesToEnglishKokoro(pinyinHit.syllables, british);
+        if (pinyinHit.possessive) pps = suffixS(pps, british);
+        return { tok, ps: pps, isThe: false };
+      }
     }
     return { tok, ps: null, isThe: false };
   });
@@ -307,7 +501,17 @@ export async function phonemizeEntries(entries, language, espeakFallback) {
     ? { "Xi Jinping": ["ʃiː", "ʤˈɪnpɪŋ"], "Los Angeles": ["lˌɒs", "ˈænʤəlɪs"] }
     : { "Xi Jinping": ["ʃi", "ʤˈɪnpɪŋ"], "Los Angeles": ["lˌɑs", "ˈænʤəlɪs"] };
 
-  // Resolve each entry: direct dictionary hit, pair override, "the", or OOV (ps = null)
+  // Detect ALL-CAPS context from original word tokens before normalization
+  const allCaps = isAllCapsContext(
+    entries.filter((e) => e.kind === "word").map((e) => e.text),
+    dict,
+  );
+  const fullText = entries
+    .filter((e) => e.kind === "word")
+    .map((e) => (e.spoken ?? e.text).trim())
+    .join(" ");
+
+  // Resolve each entry: direct dictionary hit, pair override, contextual Xi, OOV Pinyin, "the", or OOV (ps = null)
   const items = entries.map((e) => ({ ...e, ps: null, isThe: false }));
 
   for (let i = 0; i < items.length; i++) {
@@ -321,13 +525,17 @@ export async function phonemizeEntries(entries, language, espeakFallback) {
       it.ps = "";
       continue;
     }
-    // Check 2-word phrase overrides (e.g. "Xi Jinping", "Los Angeles")
+    // Check 2-word phrase overrides (e.g. "Xi Jinping", "Xi Jinping's", "Los Angeles")
     if (i + 1 < items.length && items[i + 1].kind === "word") {
       const nextSpoken = (items[i + 1].spoken ?? items[i + 1].text).trim();
-      const pairKey = `${spoken} ${nextSpoken}`;
+      const nextHasPoss = /['’]s$/.test(nextSpoken);
+      const nextBase = nextHasPoss ? nextSpoken.slice(0, -2) : nextSpoken;
+      const pairKey = `${spoken} ${nextBase}`;
       if (pairOverrides[pairKey]) {
         it.ps = pairOverrides[pairKey][0];
-        items[i + 1].ps = pairOverrides[pairKey][1];
+        items[i + 1].ps = nextHasPoss
+          ? suffixS(pairOverrides[pairKey][1], british)
+          : pairOverrides[pairKey][1];
         i++;
         continue;
       }
@@ -336,15 +544,58 @@ export async function phonemizeEntries(entries, language, espeakFallback) {
       it.ps = "ɐ";
       continue;
     }
+    if (spoken === "A") {
+      let prevWord = "";
+      for (let j = i - 1; j >= 0; j--) {
+        if (items[j].kind === "punct") break;
+        if (items[j].kind === "word") {
+          prevWord = items[j].text;
+          break;
+        }
+      }
+      const nextItem = i + 1 < items.length ? items[i + 1] : null;
+      const hasPunctAfter = !nextItem || nextItem.kind === "punct";
+      const nextWord = nextItem && nextItem.kind === "word" ? nextItem.text : "";
+      it.ps = isLetterAContext(prevWord, nextWord, hasPunctAfter) ? "ˈA" : "ɐ";
+      continue;
+    }
     if (spoken.toLowerCase() === "the") {
       it.isThe = true;
       continue;
     }
-    // Single clean word: look up directly in Misaki
+    const prevWord =
+      i > 0 && items[i - 1].kind === "word" ? (items[i - 1].spoken ?? items[i - 1].text).trim() : "";
+    const nextWord =
+      i + 1 < items.length && items[i + 1].kind === "word"
+        ? (items[i + 1].spoken ?? items[i + 1].text).trim()
+        : "";
+    if (spoken.toLowerCase() === "live") {
+      const nextNextWord =
+        i + 2 < items.length && items[i + 1].kind === "word" && items[i + 2].kind === "word"
+          ? (items[i + 2].spoken ?? items[i + 2].text).trim()
+          : "";
+      if (isLiveVerbContext(prevWord, nextWord, nextNextWord)) {
+        it.ps = "lˈɪv";
+        continue;
+      }
+    }
+    if (isChineseXiContext(spoken, prevWord, nextWord, fullText)) {
+      const base = british ? "ʃiː" : "ʃi";
+      it.ps = /['’]s$/.test(spoken) ? suffixS(base, british) : base;
+      continue;
+    }
+    // Single clean word: look up directly in Misaki, then conservative OOV Pinyin fallback
     if (/^[A-Za-z]+(?:['’-][A-Za-z]+)*$/.test(spoken)) {
-      const hit = lookupWord(dict, spoken, british);
+      const hit = lookupWord(dict, spoken, british, allCaps);
       if (hit) {
         it.ps = hit;
+        continue;
+      }
+      const pinyinHit = detectOovPinyin(spoken, prevWord, nextWord, (w) => directLookup(dict, w) !== null);
+      if (pinyinHit) {
+        let pps = syllablesToEnglishKokoro(pinyinHit.syllables, british);
+        if (pinyinHit.possessive) pps = suffixS(pps, british);
+        it.ps = pps;
         continue;
       }
     }
@@ -411,16 +662,21 @@ export async function phonemizeEntries(entries, language, espeakFallback) {
     items[idx].ps = startsWithVowelPhoneme(nextPs) ? "ði" : "ðə";
   }
 
-  // Stitch phonemes while recording exact [psStart, psEnd] per original word
+  // Stitch phonemes while recording exact [psStart, psEnd] per original word.
+  // Post-process each word segment BEFORE recording offsets so length-changing rules
+  // (e.g. inserting a space before "hˈʌndɹɪd") never shift subsequent wordSpans.
   let phonemes = "";
   const wordSpans = [];
   for (let idx = 0; idx < items.length; idx++) {
     const it = items[idx];
-    const seg = (it.ps || "").trim();
-    if (!seg) continue;
     if (it.kind === "punct") {
-      phonemes += it.text;
+      if (!it.text || !it.text.trim()) continue;
+      let p = it.text;
+      if (p.startsWith(" ") && (phonemes.length === 0 || /\s$/.test(phonemes))) p = p.slice(1);
+      phonemes += p;
     } else {
+      const seg = postProcessPhonemes((it.ps || "").trim(), language).trim();
+      if (!seg) continue;
       if (phonemes.length > 0 && !/[\s(“"«]$/.test(phonemes)) phonemes += " ";
       const psStart = phonemes.length;
       phonemes += seg;
@@ -429,5 +685,5 @@ export async function phonemizeEntries(entries, language, espeakFallback) {
     }
   }
 
-  return { phonemes, wordSpans };
+  return { phonemes: phonemes.trimEnd(), wordSpans };
 }

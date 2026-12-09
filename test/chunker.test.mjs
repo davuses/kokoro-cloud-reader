@@ -77,11 +77,13 @@ test("buildAdaptiveBatches keeps Batch 0 short for fast TTFA and groups later se
   assert.ok(totalChars > 200);
 });
 
-test("buildAdaptiveBatches splits an over-long opening sentence for low TTFA", () => {
+test("buildAdaptiveBatches splits an over-long opening sentence for low TTFA without synthetic period", () => {
   const longOpening =
     "When designing a mobile text-to-speech reader for Firefox on Android over variable cellular connections, splitting the very first sentence at a natural clause boundary ensures the user hears audio rapidly, while subsequent batches group sentences for smooth cadence.";
   const { batches } = buildAdaptiveBatches([{ kind: "paragraph", text: longOpening }], { adaptive: true, firstMax: 160 });
   assert.ok(batches[0].rawText.length <= 160, `Expected <= 160 chars, got ${batches[0].rawText.length}`);
+  assert.equal(batches[0].isFinal, false);
+  assert.ok(!batches[0].speechText.endsWith("."), `Non-final Batch 0 must not end with synthetic period: ${batches[0].speechText}`);
   assert.ok(batches.length >= 2);
 });
 
@@ -111,17 +113,20 @@ test("settings helpers: Kokoro voice blending, cost estimator, and redacted JSON
   assert.equal(imported.profiles.find((p) => p.id === "openai-tts").apiKey, "sk-secret-123");
 });
 
-test("computeInterBatchPauseMs differentiates heading, paragraph, and same-paragraph beats and scales with speed", () => {
-  const heading = { kind: "heading", blockIdx: 0, lastBlockIdx: 0, endsBlock: true };
-  const p1a = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: false };
-  const p1b = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: true };
-  const p2 = { kind: "paragraph", blockIdx: 2, lastBlockIdx: 2, endsBlock: true };
+test("computeInterBatchPauseMs differentiates heading, paragraph, sentence, and clause beats and scales as 1/speed", () => {
+  const heading = { kind: "heading", blockIdx: 0, lastBlockIdx: 0, endsBlock: true, isFinal: true };
+  const p1a = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: false, isFinal: true };
+  const p1b = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: true, isFinal: true };
+  const p2 = { kind: "paragraph", blockIdx: 2, lastBlockIdx: 2, endsBlock: true, isFinal: true };
+  const clauseComma = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: false, isFinal: false, rawText: "Opening clause," };
+  const clauseSpace = { kind: "paragraph", blockIdx: 1, lastBlockIdx: 1, endsBlock: false, isFinal: false, rawText: "Opening clause" };
 
-  assert.equal(computeInterBatchPauseMs(heading, p1a, 1.0), 360);
-  assert.equal(computeInterBatchPauseMs(p1a, p1b, 1.0), 120);
-  assert.equal(computeInterBatchPauseMs(p1b, p2, 1.0), 240);
-  assert.equal(computeInterBatchPauseMs(p2, heading, 1.0), 360);
-  // Faster playback gently tightens pauses without dropping to zero
-  assert.ok(computeInterBatchPauseMs(p1b, p2, 1.5) < 240);
-  assert.ok(computeInterBatchPauseMs(p1b, p2, 1.5) >= 180);
+  assert.equal(computeInterBatchPauseMs(heading, p1a, 1.0), 730);
+  assert.equal(computeInterBatchPauseMs(p1a, p1b, 1.0), 430);
+  assert.equal(computeInterBatchPauseMs(p1b, p2, 1.0), 650);
+  assert.equal(computeInterBatchPauseMs(p2, heading, 1.0), 730);
+  assert.equal(computeInterBatchPauseMs(clauseComma, p1b, 1.0), 290);
+  assert.equal(computeInterBatchPauseMs(clauseSpace, p1b, 1.0), 30);
+  // Faster playback scales proportionally as 1/speed minus 30ms trim pad
+  assert.equal(computeInterBatchPauseMs(p1b, p2, 1.5), Math.round(680 / 1.5 - 30));
 });

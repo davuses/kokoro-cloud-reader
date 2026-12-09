@@ -8,7 +8,7 @@ const ABBREVIATIONS = new Set([
   "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun", "e.g", "i.e", "u.s", "u.k", "ph.d", "a.m", "p.m",
 ]);
 
-const MAX_SENTENCE_CHUNK = 300;
+const MAX_SENTENCE_CHUNK = 400;
 const MIN_MERGE = 40;
 const SENTENCE_END = /[.!?…]+["'”’)\]]*/g;
 
@@ -140,7 +140,7 @@ export function cleanSpeechSpans(text, { skipCitations = true } = {}) {
  * Clean spoken text AND build a mapping array `speechToRaw[i] -> { start, end }`
  * from every character index in `speechText` back to its raw source span in `text`.
  */
-export function buildSpeechMapping(text, { skipCitations = true } = {}) {
+export function buildSpeechMapping(text, { skipCitations = true, isFinal = true } = {}) {
   const edits = cleanSpeechSpans(text, { skipCitations });
   const rawChars = [];
   const rawStarts = [];
@@ -192,7 +192,7 @@ export function buildSpeechMapping(text, { skipCitations = true } = {}) {
   let speechText = outChars.join("");
   if (speechText && !/[.!?…:;,]["'”’)\]]*$/.test(speechText)) {
     const lastMap = speechToRaw[speechToRaw.length - 1] || { start: Math.max(0, text.length - 1), end: text.length };
-    speechText += ".";
+    speechText += isFinal ? "." : ",";
     speechToRaw.push({ start: lastMap.start, end: lastMap.end });
   }
   return { speechText, speechToRaw };
@@ -220,7 +220,7 @@ export function buildAdaptiveBatches(
     firstMax = 100,
     rampMax = 140,
     targetMax = 260,
-    hardMax = 300,
+    hardMax = 400,
     skipCitations = true,
   } = {},
 ) {
@@ -254,6 +254,7 @@ export function buildAdaptiveBatches(
         text: s0.text.slice(p.start, p.end),
         kind: s0.kind,
         isBlockEnd: idx === parts.length - 1 ? s0.isBlockEnd : false,
+        isFinal: idx === parts.length - 1,
       }));
       sentences.splice(0, 1, ...expanded);
       sentences.forEach((s, idx) => {
@@ -291,7 +292,8 @@ export function buildAdaptiveBatches(
       });
     }
     const rawText = pieces.join("");
-    const { speechText, speechToRaw } = buildSpeechMapping(rawText, { skipCitations });
+    const isFinal = curGroup[curGroup.length - 1]?.isFinal !== false;
+    const { speechText, speechToRaw } = buildSpeechMapping(rawText, { skipCitations, isFinal });
     if (speechText && /[\p{L}\p{N}]/u.test(speechText)) {
       batches.push({
         index: batches.length,
@@ -304,6 +306,7 @@ export function buildAdaptiveBatches(
         blockIdx: curGroup[0].blockIdx,
         lastBlockIdx: curGroup[curGroup.length - 1].blockIdx,
         endsBlock: Boolean(curGroup[curGroup.length - 1].isBlockEnd),
+        isFinal,
         kind: curGroup[0].kind,
       });
     }
@@ -361,23 +364,30 @@ export function buildAdaptiveBatches(
 }
 
 /**
- * Compute extra inter-batch silence (ms) layered on top of natural audio lead/tail pads (~150 ms at 1.0x):
- *  - After/before a heading: ~360 ms extra (~510 ms total)
- *  - Across a paragraph/block boundary: ~240 ms extra (~390 ms total)
- *  - Within the same paragraph: ~120 ms extra (~270 ms total)
- * Mildly scaled by 1/sqrt(speed) so faster playback stays crisp without feeling clipped.
+ * Compute extra inter-batch silence (ms) layered on top of the server's 30 ms (2 x 15 ms) RMS trim pad:
+ *  - After/before a heading: 760 ms total at 1.0x (~730 ms extra)
+ *  - Across a paragraph/block boundary: 680 ms total at 1.0x (~650 ms extra)
+ *  - Between sentences in the same paragraph: 460 ms total at 1.0x (~430 ms extra)
+ *  - Across a non-final mid-sentence clause split: 370 ms strong / 320 ms comma / 60 ms space at 1.0x
+ * Scales proportionally as 1 / speed (matching Timbre's calibrated pause engine).
  */
 export function computeInterBatchPauseMs(curBatch, nextBatch, speed = 1.0) {
   if (!curBatch || !nextBatch) return 0;
-  let baseMs = 120;
-  if (curBatch.kind === "heading" || nextBatch.kind === "heading") {
-    baseMs = 360;
+  const TRIM_PAD_TOTAL_MS = 30;
+  let targetMs = 460;
+  if (curBatch.isFinal === false) {
+    const trimmed = String(curBatch.rawText || "").trimEnd().replace(/["'”’)\]]+$/, "");
+    if (/[;:—–]$/.test(trimmed)) targetMs = 370;
+    else if (trimmed.endsWith(",")) targetMs = 320;
+    else targetMs = 60;
+  } else if (curBatch.kind === "heading" || nextBatch.kind === "heading") {
+    targetMs = 760;
   } else {
     const curLastBlock = curBatch.lastBlockIdx ?? curBatch.blockIdx;
     if (curBatch.endsBlock || (curLastBlock != null && nextBatch.blockIdx != null && curLastBlock !== nextBatch.blockIdx)) {
-      baseMs = 240;
+      targetMs = 680;
     }
   }
   const safeSpeed = Math.max(0.5, Math.min(2.5, Number(speed) || 1.0));
-  return Math.round(baseMs / Math.sqrt(safeSpeed));
+  return Math.max(0, Math.round(targetMs / safeSpeed - TRIM_PAD_TOTAL_MS));
 }

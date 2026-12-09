@@ -17,8 +17,8 @@ import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import * as ort from "onnxruntime-node";
 import { phonemizeWithWords, loadLexicon, setLexiconLoader } from "./engine/phonemize.js";
-import { SAMPLE_RATE, trimSilenceWithOffset, encodeWav } from "./engine/audio.js";
-import { chunkText } from "./engine/chunker.js";
+import { SAMPLE_RATE, trimSilenceWithOffset, encodeWav, computePauseSec } from "./engine/audio.js";
+import { splitSentences, splitClauses } from "./engine/chunker.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
@@ -139,14 +139,20 @@ const session = await ort.InferenceSession.create(MODEL_PATH, {
 });
 console.log(`[kokoro] Ready in ${((performance.now() - tLoad) / 1000).toFixed(2)}s (${availableVoices.length} voices)`);
 
-async function generateSentence(text, { voice = "af_heart", blendVoice = null, blendRatio = 0.5, speed = 1.0 }) {
+async function generateSentence(
+  text,
+  { voice = "af_heart", blendVoice = null, blendRatio = 0.5, speed = 1.0, isFinal = true, styleIndex = null },
+) {
   const lang = voice.startsWith("b") ? "b" : "a";
-  const { phonemes, wordSpans } = await phonemizeWithWords(text, lang, { skipCitations: false });
+  const { phonemes, wordSpans } = await phonemizeWithWords(text, lang, { skipCitations: false, isFinal });
   if (!phonemes) return { audio: new Float32Array(0), words: [] };
 
   const { tokenIds, tokenWords } = tokenizePhonemes(phonemes, wordSpans);
-  const numTokens = Math.min(Math.max(tokenIds.length - 2, 0), MAX_TOKENS);
-  const offset = numTokens * STYLE_DIM;
+  const styleIdx =
+    Number.isFinite(styleIndex) && styleIndex >= 0
+      ? Math.min(Math.round(styleIndex), MAX_TOKENS)
+      : Math.min(Math.max(tokenIds.length - 2, 0), MAX_TOKENS);
+  const offset = styleIdx * STYLE_DIM;
 
   let style = (await getVoice(voice)).slice(offset, offset + STYLE_DIM);
   if (blendVoice && blendVoice !== "none" && blendVoice !== voice && blendRatio > 0) {
@@ -240,29 +246,56 @@ function enqueueSynthesis(task) {
   return next;
 }
 
-async function synthesizeText({ text, voiceSpec, speed = 1.0, format = "mp3" }) {
+const MAX_SERVER_CHUNK_CHARS = 400;
+
+function buildServerItems(text, finalOfInput = true) {
+  const rawSentences = splitSentences(text)
+    .map((s) => text.slice(s.start, s.end))
+    .filter((s) => /[\p{L}\p{N}]/u.test(s));
+  const items = [];
+  for (let si = 0; si < rawSentences.length; si++) {
+    const sentence = rawSentences[si];
+    const clauses = splitClauses(sentence, MAX_SERVER_CHUNK_CHARS);
+    const sentenceStyleIdx = clauses.length > 1 ? Math.min(MAX_TOKENS, sentence.length) : null;
+    for (let ci = 0; ci < clauses.length; ci++) {
+      const isLastClause = ci === clauses.length - 1;
+      const isLastOverall = si === rawSentences.length - 1 && isLastClause;
+      items.push({
+        text: clauses[ci].text,
+        boundary: clauses[ci].boundary,
+        isLastOfChunk: isLastClause,
+        isFinal: isLastOverall ? finalOfInput : isLastClause,
+        styleIndex: sentenceStyleIdx,
+      });
+    }
+  }
+  return items;
+}
+
+async function synthesizeText({ text, voiceSpec, speed = 1.0, format = "mp3", isFinal = true }) {
   return enqueueSynthesis(async () => {
     const t0 = performance.now();
     const { voice, blendVoice, blendRatio } = parseVoiceSpec(voiceSpec);
-    const subChunks = chunkText(text, 320);
+    const clampedSpeed = Math.max(0.5, Math.min(2.0, Number(speed) || 1.0));
+    const items = buildServerItems(text, isFinal);
     const parts = [];
     const timestamps = [];
-    const gapSamples = Math.round(SAMPLE_RATE * 0.16);
-    const gapArr = new Float32Array(gapSamples);
     let timeOffsetSec = 0;
 
-    for (let i = 0; i < subChunks.length; i++) {
-      const piece = subChunks[i].text;
-      const res = await generateSentence(piece, {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const res = await generateSentence(item.text, {
         voice,
         blendVoice,
         blendRatio,
-        speed: Math.max(0.5, Math.min(2.0, Number(speed) || 1.0)),
+        speed: clampedSpeed,
+        isFinal: item.isFinal,
+        styleIndex: item.styleIndex,
       });
       if (!res.audio.length) continue;
 
       for (const w of res.words || []) {
-        const word = piece.slice(w.s, w.e).trim();
+        const word = item.text.slice(w.s, w.e).trim();
         if (!word) continue;
         timestamps.push({
           word,
@@ -273,9 +306,13 @@ async function synthesizeText({ text, voiceSpec, speed = 1.0, format = "mp3" }) 
 
       parts.push(res.audio);
       timeOffsetSec += res.audio.length / SAMPLE_RATE;
-      if (i < subChunks.length - 1) {
-        parts.push(gapArr);
-        timeOffsetSec += gapSamples / SAMPLE_RATE;
+      if (i < items.length - 1) {
+        const gapSec = computePauseSec(item, clampedSpeed);
+        if (gapSec > 0) {
+          const gapSamples = Math.round(SAMPLE_RATE * gapSec);
+          parts.push(new Float32Array(gapSamples));
+          timeOffsetSec += gapSamples / SAMPLE_RATE;
+        }
       }
     }
 
@@ -376,6 +413,7 @@ const server = http.createServer(async (req, res) => {
         voiceSpec: body?.voice || "af_heart",
         speed: body?.speed ?? 1.0,
         format: body?.response_format || "mp3",
+        isFinal: body?.is_final !== false,
       });
 
       if (p === "/dev/captioned_speech") {
